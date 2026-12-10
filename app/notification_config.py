@@ -7,8 +7,12 @@ from urllib.parse import quote, quote_plus, urlsplit
 from fastapi import HTTPException
 
 MASK = "********"
-_PUBLIC = {"bark": {"server"}, "dingtalk": {"keyword"},
-           "feishu": {"keyword"}, "telegram": {"chat_id", "api_base"}}
+_PUBLIC = {
+    "bark": {"server"},
+    "dingtalk": {"keyword"},
+    "feishu": {"keyword", "app_id", "receive_id", "receive_id_type", "api_base"},
+    "telegram": {"chat_id", "api_base"},
+}
 
 
 def parse_config(raw: str) -> dict:

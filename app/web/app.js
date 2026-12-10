@@ -12405,7 +12405,7 @@ function downloadShareLink(button = null) { return runShareDownload(true, button
 const N_TEMPLATES = {
   bark: '{\n  "key": "你的Bark设备key",\n  "server": "https://api.day.app"\n}',
   dingtalk: '{\n  "webhook": "https://oapi.dingtalk.com/robot/send?access_token=xxx",\n  "secret": "加签密钥(可选)",\n  "keyword": "关键词(可选)"\n}',
-  feishu: '{\n  "webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/xxx",\n  "secret": "签名校验密钥(可选)",\n  "keyword": "关键词(可选)"\n}',
+  feishu: '{\n  "app_id": "cli_xxx(自建应用) 或改填 webhook",\n  "app_secret": "自建应用密钥",\n  "receive_id": "可选: ou_xxx(私聊) / oc_xxx(群), 留空自动发到机器人所在群"\n}',
   telegram: '{\n  "bot_token": "123:abc",\n  "chat_id": "你的chat_id"\n}',
 };
 function onTypeChange() {
