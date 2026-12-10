@@ -126,6 +126,7 @@ jobs:
           docker exec creatorhub-smoke node -v
           docker exec creatorhub-smoke ffmpeg -version | head -n 1
           docker exec creatorhub-smoke python -c "from app.platforms.xhs import creator_sign; assert creator_sign.available(), 'XHS node signer unavailable'; print('XHS signer OK')"
+          docker exec creatorhub-smoke python -c "from app.notifier import CHANNEL_TYPES; from app.models import CommentWatch, CommentRecord; assert 'feishu' in CHANNEL_TYPES; assert hasattr(CommentWatch, 'author_only_notify'); assert hasattr(CommentRecord, 'is_author'); print('Feishu & author-only comment OK')"
 
       - name: Push verified Docker image to GHCR
         uses: docker/build-push-action@v6

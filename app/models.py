@@ -309,7 +309,7 @@ class NotificationChannel(SQLModel, table=True):
     """外部消息通知渠道配置表。"""
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = ""
-    type: str = "bark"             # bark | dingtalk | telegram
+    type: str = "bark"             # bark | dingtalk | feishu | telegram
     config: str = ""              # JSON: 各渠道所需字段
     enabled: bool = True
     created_at: datetime = Field(default_factory=datetime.utcnow)
@@ -371,6 +371,7 @@ class CommentWatch(SQLModel, table=True):
     recent_works: int = 0          # 账号型监控检查最近 N 个作品；0=全局默认
     recent_days: int = 0           # 账号型监控只检查最近 N 天；0=全局默认
     max_scrolls: int = 0           # 单个评论区抓取深度；0=全局默认
+    author_only_notify: bool = False  # 仅推送被监控博主/作品作者本人的新评论
     enabled: bool = True
     last_scan_at: Optional[datetime] = None
     last_error: str = ""
@@ -434,6 +435,7 @@ class CommentRecord(SQLModel, table=True):
     like_count: int = 0
     create_time: int = 0                       # 评论时间(unix 秒)
     reply_to: str = ""                         # 上级评论 cid(子评论时)
+    is_author: bool = False                    # 是否为作者/被监控博主本人评论
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 

@@ -12405,6 +12405,7 @@ function downloadShareLink(button = null) { return runShareDownload(true, button
 const N_TEMPLATES = {
   bark: '{\n  "key": "你的Bark设备key",\n  "server": "https://api.day.app"\n}',
   dingtalk: '{\n  "webhook": "https://oapi.dingtalk.com/robot/send?access_token=xxx",\n  "secret": "加签密钥(可选)",\n  "keyword": "关键词(可选)"\n}',
+  feishu: '{\n  "webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/xxx",\n  "secret": "签名校验密钥(可选)",\n  "keyword": "关键词(可选)"\n}',
   telegram: '{\n  "bot_token": "123:abc",\n  "chat_id": "你的chat_id"\n}',
 };
 function onTypeChange() {
@@ -12440,7 +12441,7 @@ async function refreshChannels() {
       <button class="ghost sm" onclick="testChannel(${c.id})">测试</button>
       <button class="ghost sm" onclick="toggleChannel(${c.id}, ${!c.enabled})">${c.enabled ? "停用" : "启用"}</button>
       <button class="ghost sm danger" onclick="delChannel(${c.id})">${ic("i-trash")}删除</button>
-    </td></tr>`).join("") || empty(3, "还没有通知渠道", "i-bell", "配置 Bark、钉钉或 Telegram，接收新作品与评论提醒。", "notifications");
+    </td></tr>`).join("") || empty(3, "还没有通知渠道", "i-bell", "配置 Bark、钉钉、飞书或 Telegram，接收新作品与评论提醒。", "notifications");
 }
 async function refreshWebhooks() {
   if (!$("wh-table")) return;
@@ -16000,6 +16001,7 @@ async function addWatch() {
           recent_works: kind === "video" ? 0 : +$("w-recent").value,
           recent_days: kind === "video" ? 0 : +$("w-days").value,
           max_scrolls: +$("w-depth").value,
+          author_only_notify: $("w-author-only")?.value === "1",
           alias: $("w-alias").value.trim(), group_name: getMetaValue("w-group").trim(),
           tags: parseTags(getMetaValue("w-tags")),
         }),
@@ -16096,7 +16098,7 @@ function watchRow(w) {
     <td class="task-check-cell"><label class="task-selection" title="选择此评论监控"><input type="checkbox" data-id="${w.id}" aria-label="选择评论监控 ${base}" onchange="watchToggleOne(${w.id}, this.checked)"${selected ? " checked" : ""}></label></td>
     <td><div class="user-cell">${w.avatar ? `<img class="avatar" src="${esc(safeMediaUrl(w.avatar))}" referrerpolicy="no-referrer">` : `<span class="wb-avatar-fallback" style="width:30px;height:30px;flex:0 0 30px;font-size:13px;border-radius:50%" aria-hidden="true">${esc((watchBaseName(w) || "评").slice(0, 1))}</span>`}<div><span title="${base}">${base}</span>${w.alias ? `<div class="alias-line" title="${esc(w.alias)}">${esc(w.alias)}</div>` : ""}</div></div></td>
     <td>${metaChips(w)}</td>
-    <td>${kindLabel} · <span class="mut">${srcLabel}</span></td>
+    <td>${kindLabel} · <span class="mut">${srcLabel}</span>${w.author_only_notify ? ` <span class="meta-chip" title="仅当被监控博主本人发表新评论或回复时推送通知">仅推博主</span>` : ""}</td>
     <td class="num"><button type="button" class="ghost sm monitor-record-link" data-comment-records="${w.id}" onclick="showWatchRecords('comment',${w.id})">查看记录 <span>${fmtNum(w.comment_count || 0)}</span></button></td>
     <td class="num">${monitorIntervalText(w.interval_seconds)}
       ${w.kind === "user" && (w.recent_works || w.recent_days) ? `<div class="mut" style="font-size:11px">${w.recent_works ? `近 ${w.recent_works} 个` : "全局作品数"} · ${w.recent_days ? `${w.recent_days} 天` : "全局天数"}</div>` : ""}</td>
@@ -16176,6 +16178,7 @@ async function editWatchMeta(id) {
       recent_works: $("ew-recent") ? +$("ew-recent").value : item.recent_works || 0,
       recent_days: $("ew-days") ? +$("ew-days").value : item.recent_days || 0,
       max_scrolls: $("ew-depth") ? +$("ew-depth").value : item.max_scrolls || 0,
+      author_only_notify: $("ew-author-only") ? $("ew-author-only").value === "1" : !!item.author_only_notify,
     });
     $("ui-body").innerHTML = `
       <fieldset class="monitor-config-group">
@@ -16202,8 +16205,10 @@ async function editWatchMeta(id) {
           <div><label class="field" for="ew-recent">检查近期作品数</label><select id="ew-recent">${recentOptions}</select></div>
           <div><label class="field" for="ew-days">作品时间范围</label><select id="ew-days">${dayOptions}</select></div>
         </div>` : ""}
-        ${item.platform === "xhs" ? "" : `<div><label class="field" for="ew-depth">评论区抓取深度</label>
-          <select id="ew-depth">${depthOptions}</select></div>`}
+        <div><label class="field" for="ew-depth">评论区抓取深度</label>
+          <select id="ew-depth">${depthOptions}</select></div>
+        <div><label class="field" for="ew-author-only">评论通知推送范围</label>
+          <select id="ew-author-only"><option value="0">全部新评论（默认）</option><option value="1">仅推送博主本人评论</option></select></div>
       </fieldset>`;
     enhanceMetaControl($("ew-group"), "group"); enhanceMetaControl($("ew-tags"), "tags");
     setMetaValue("ew-group", item.group_name || ""); setMetaValue("ew-tags", itemTags(item).join(","));
@@ -16225,7 +16230,8 @@ async function editWatchMeta(id) {
     if ($("ew-recent")) $("ew-recent").value = String(item.recent_works || 0);
     if ($("ew-days")) $("ew-days").value = String(item.recent_days || 0);
     if ($("ew-depth")) $("ew-depth").value = String(item.max_scrolls || 0);
-    ["ew-interval", "ew-account", "ew-mode", "ew-recent", "ew-days", "ew-depth"]
+    if ($("ew-author-only")) $("ew-author-only").value = item.author_only_notify ? "1" : "0";
+    ["ew-interval", "ew-account", "ew-mode", "ew-recent", "ew-days", "ew-depth", "ew-author-only"]
       .forEach(key => { const el = $(key); if (el) enhanceSelect(el); });
     _uiOpen("编辑评论监控", "监控对象保持不变。更换作品或创作者，请新建评论监控。", {
       okText: "保存修改", wide: true, icon: "i-msg",

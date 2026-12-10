@@ -42,6 +42,7 @@ class WatchIn(BaseModel):
     recent_works: int = 0
     recent_days: int = 0
     max_scrolls: int = 0
+    author_only_notify: bool = False
     alias: str = ""
     group_name: str = ""
     tags: list[str] = PydanticField(default_factory=list)
@@ -55,6 +56,7 @@ class WatchUpdate(BaseModel):
     recent_works: int | None = None
     recent_days: int | None = None
     max_scrolls: int | None = None
+    author_only_notify: bool | None = None
     alias: str | None = None
     group_name: str | None = None
     tags: list[str] | None = None
@@ -70,6 +72,7 @@ def _watch_dict(w: CommentWatch) -> dict:
         "account_id": w.account_id, "interval_seconds": w.interval_seconds,
         "recent_works": w.recent_works, "recent_days": w.recent_days,
         "max_scrolls": w.max_scrolls,
+        "author_only_notify": bool(getattr(w, "author_only_notify", False)),
         "enabled": w.enabled, "comment_count": w.comment_count,
         "last_scan_at": w.last_scan_at.isoformat() if w.last_scan_at else None,
         "next_auto_run_at": utc_iso(row_deadline(w, app_runtime.cfg, kind="comment_watch")),
@@ -531,6 +534,7 @@ async def add_watch(body: WatchIn):
                           recent_works=body.recent_works,
                           recent_days=body.recent_days,
                           max_scrolls=body.max_scrolls,
+                          author_only_notify=bool(body.author_only_notify),
                           alias=metadata_service._meta_text(body.alias, 60),
                           group_name=metadata_service._meta_text(body.group_name, 40),
                           tags=metadata_service._dump_meta_tags(metadata_service._meta_tags(body.tags)))
@@ -562,6 +566,8 @@ async def update_watch(wid: int, body: WatchUpdate):
             if not 0 <= body.max_scrolls <= 50:
                 raise HTTPException(400, "抓取深度须为 0~50")
             w.max_scrolls = body.max_scrolls
+        if body.author_only_notify is not None:
+            w.author_only_notify = bool(body.author_only_notify)
         if body.mode is not None and body.mode not in ("public", "creator"):
             raise HTTPException(400, "评论来源须为 public 或 creator")
         new_mode = body.mode if body.mode is not None else w.mode

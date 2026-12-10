@@ -29,18 +29,41 @@ from app.settings import get_setting
 
 
 class MediaDownloadMixin:
-    async def _notify_comments(self, target_name: str, work_desc: str, comments: list):
+    async def _notify_comments(
+        self,
+        target_name: str,
+        work_desc: str,
+        comments: list,
+        *,
+        author_only: bool = False,
+        work_url: str = "",
+    ):
         with get_session() as s:
             chans = s.exec(select(NotificationChannel)
                            .where(NotificationChannel.enabled == True)).all()  # noqa: E712
             channels = [{"type": c.type, "config": _loads(c.config)} for c in chans]
         if not channels:
             return
-        title = f"评论监控 · {target_name} 有 {len(comments)} 条新评论"
-        head = (work_desc or "")[:20]
-        lines = [f"作品:{head}"]
+        if author_only:
+            title = f"博主新评论 · {target_name} 发表了 {len(comments)} 条新评论"
+        else:
+            title = f"评论监控 · {target_name} 有 {len(comments)} 条新评论"
+        head = (work_desc or "").strip()[:60]
+        lines = [f"作品：{head}"] if head else []
+        if work_url:
+            lines.append(f"链接：{work_url}")
         for c in comments[:6]:
-            lines.append(f"· {c['user_nickname']}: {c['text'][:40]}")
+            ct = int(c.get("create_time") or 0)
+            stamp = ""
+            if ct > 0:
+                try:
+                    stamp = f"[{datetime.fromtimestamp(ct).strftime('%m-%d %H:%M')}] "
+                except Exception:
+                    stamp = ""
+            reply_tag = "[回复] " if c.get("reply_to") else ""
+            nick = (c.get("user_nickname") or target_name or "用户").strip()
+            body = (c.get("text") or "").strip()[:140]
+            lines.append(f"· {stamp}{reply_tag}{nick}: {body}")
         if len(comments) > 6:
             lines.append(f"… 等共 {len(comments)} 条")
         try:
@@ -82,7 +105,14 @@ class MediaDownloadMixin:
         lines = []
         for aw in awemes[:6]:
             tag = "图集" if aw.media_type == "images" else "视频"
-            lines.append(f"· [{tag}] {(aw.desc or aw.aweme_id)[:30]}")
+            desc = (aw.desc or aw.aweme_id).strip()[:80]
+            url = str(getattr(aw, "source_url", "") or "").strip()
+            if not url and getattr(aw, "platform", "") == "xhs" and getattr(aw, "aweme_id", ""):
+                url = f"https://www.xiaohongshu.com/explore/{aw.aweme_id}"
+            line = f"· [{tag}] {desc}"
+            if url:
+                line += f"\n  {url}"
+            lines.append(line)
         if len(awemes) > 6:
             lines.append(f"… 等共 {len(awemes)} 个")
         try:

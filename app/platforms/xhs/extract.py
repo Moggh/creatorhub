@@ -244,21 +244,40 @@ def parse_note_detail(note_card: dict, brief: dict | None = None, *,
 
 
 # ── 评论 ──
+def _comment_is_author(raw: dict) -> bool:
+    if raw.get("is_author") is True or raw.get("isAuthor") is True:
+        return True
+    tags = raw.get("show_tags") or raw.get("showTags") or []
+    if isinstance(tags, list):
+        for tag in tags:
+            if isinstance(tag, str) and tag.strip().lower() in {"is_author", "author", "作者"}:
+                return True
+            if isinstance(tag, dict):
+                val = str(
+                    tag.get("type") or tag.get("name") or tag.get("text") or ""
+                ).strip().lower()
+                if val in {"is_author", "author", "作者"}:
+                    return True
+    return False
+
+
 def parse_comment(raw: dict) -> Optional[dict]:
     cid = str(_first(raw, "id", "comment_id", default="") or "")
     if not cid:
         return None
     user = raw.get("user_info") or raw.get("user") or {}
     target = raw.get("target_comment") or {}
+    raw_ct = int(_first(raw, "create_time", "createTime", default=0) or 0)
     return {
         "comment_id": cid,
         "text": (_first(raw, "content", "text", default="") or "").strip(),
         "user_nickname": _first(user, "nickname", "nick_name", "name", default="") or "",
+        "user_sec_uid": str(_first(user, "user_id", "userId", "id", default="") or ""),
+        "ip_label": str(_first(raw, "ip_location", "ipLocation", default="") or ""),
         "like_count": _num(_first(raw, "like_count", "liked_count", default=0)),
-        "create_time": int(_first(raw, "create_time", "createTime", default=0) or 0) // 1000
-        if int(_first(raw, "create_time", "createTime", default=0) or 0) > 10_000_000_000
-        else int(_first(raw, "create_time", "createTime", default=0) or 0),
+        "create_time": raw_ct // 1000 if raw_ct > 10_000_000_000 else raw_ct,
         "reply_to": str(_first(target, "id", "comment_id", default="") or ""),
+        "is_author": _comment_is_author(raw),
     }
 
 

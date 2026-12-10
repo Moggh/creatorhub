@@ -34,9 +34,37 @@ class CommentWatchPlatformsMixin:
             storage_state=state,
         )
 
-    async def _xhs_fetch_comments(self, client, note_id, xsec_token, known) -> list:
+    @staticmethod
+    def _xhs_note_url(note_id: str, xsec_token: str = "", xsec_source: str = "pc_feed") -> str:
+        if not note_id:
+            return ""
+        if xsec_token:
+            from urllib.parse import urlencode
+            qs = {"xsec_token": xsec_token}
+            if xsec_source:
+                qs["xsec_source"] = xsec_source
+            return f"https://www.xiaohongshu.com/explore/{note_id}?{urlencode(qs)}"
+        return f"https://www.xiaohongshu.com/explore/{note_id}"
+
+    async def _xhs_fetch_comments(
+        self, client, note_id, xsec_token, known, *, max_scrolls: int = 0
+    ) -> list:
         try:
-            d = await client.note_comments(note_id, xsec_token=xsec_token)
+            depth = max(1, int(max_scrolls or 0))
+            if depth > 1 and hasattr(client, "collect_note_comments"):
+                req_budget = max(2, min(10, depth))
+                max_comments = max(60, min(400, depth * 20))
+                d = await client.collect_note_comments(
+                    note_id,
+                    xsec_token=xsec_token,
+                    xsec_source="pc_feed",
+                    max_comments=max_comments,
+                    max_requests=req_budget,
+                    include_replies=True,
+                    request_interval=max(0.8, float(self.cfg.engine.xhs_item_gap_seconds or 1.5)),
+                )
+            else:
+                d = await client.note_comments(note_id, xsec_token=xsec_token)
             raw = d.get("comments") or []
         except XhsApiError:
             raise
@@ -54,6 +82,7 @@ class CommentWatchPlatformsMixin:
     async def _cw_xhs_note(
             self, watch_id, identity, state, note_id, xsec_token, name,
             first_scan, proxy=""):
+        settings = self._comment_watch_settings(watch_id)
         with get_session() as s:
             known = set(s.exec(select(CommentRecord.comment_id)
                                .where(CommentRecord.watch_id == watch_id)
@@ -62,7 +91,7 @@ class CommentWatchPlatformsMixin:
             raw, error = await fetch_xhs_comments(
                 self.browser, identity, note_id, known,
                 xsec_token=xsec_token, xsec_source="pc_feed",
-                max_scrolls=self._comment_watch_settings(watch_id)["max_scrolls"],
+                max_scrolls=settings["max_scrolls"],
                 block_media=self.cfg.engine.block_media_resources)
             if error:
                 log.info("评论监控(小红书)%s: %s", note_id, error)
@@ -76,9 +105,11 @@ class CommentWatchPlatformsMixin:
             if client is None:
                 return 0, None
             fresh = await self._xhs_fetch_comments(
-                client, note_id, xsec_token, known)
+                client, note_id, xsec_token, known,
+                max_scrolls=settings["max_scrolls"])
+        note_url = self._xhs_note_url(note_id, xsec_token, "pc_feed")
         n = await self._ingest(watch_id, note_id, fresh, name, name, first_scan,
-                               platform="xhs")
+                               platform="xhs", work_url=note_url)
         return n, None
 
     async def _cw_xhs_creator(
@@ -122,6 +153,7 @@ class CommentWatchPlatformsMixin:
         total = 0
         for index, b in enumerate(briefs):
             nid = b["note_id"]
+            note_tok = b.get("xsec_token", "")
             with get_session() as s:
                 known = set(s.exec(select(CommentRecord.comment_id)
                                    .where(CommentRecord.watch_id == watch_id)
@@ -131,7 +163,7 @@ class CommentWatchPlatformsMixin:
             if browser_reads:
                 raw, read_error = await fetch_xhs_comments(
                     self.browser, identity, nid, known,
-                    xsec_token=b.get("xsec_token", ""),
+                    xsec_token=note_tok,
                     xsec_source="pc_feed",
                     max_scrolls=settings["max_scrolls"],
                     block_media=self.cfg.engine.block_media_resources)
@@ -144,9 +176,11 @@ class CommentWatchPlatformsMixin:
                 fresh = [c for c in fresh if c["comment_id"] not in known]
             else:
                 fresh = await self._xhs_fetch_comments(
-                    client, nid, b.get("xsec_token", ""), known)
+                    client, nid, note_tok, known,
+                    max_scrolls=settings["max_scrolls"])
+            note_url = self._xhs_note_url(nid, note_tok, "pc_feed")
             total += await self._ingest(watch_id, nid, fresh, name, b.get("title", ""),
-                                        first_scan, platform="xhs")
+                                        first_scan, platform="xhs", work_url=note_url)
         author_dict = parse_xhs_self_user(author) if author else None
         return total, ({"nickname": author_dict["nickname"],
                         "avatar_thumb": {"url_list": [author_dict["avatar"]]}}

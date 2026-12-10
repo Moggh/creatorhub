@@ -436,23 +436,77 @@ class CommentWatchMixin:
                 s.add(w); s.commit()
         return {"ok": not error, "new_comments": total_new, "error": error}
 
+    @staticmethod
+    def _is_watch_author_comment(comment: dict, watch: CommentWatch | None) -> bool:
+        if comment.get("is_author"):
+            return True
+        if watch is None:
+            return False
+        watch_uid = str(watch.sec_uid or "").strip().lstrip("@").lower()
+        comment_uid = str(comment.get("user_sec_uid") or "").strip().lstrip("@").lower()
+        if watch_uid and comment_uid:
+            return comment_uid == watch_uid
+        if not comment_uid:
+            watch_title = str(watch.title or "").strip()
+            comment_nick = str(comment.get("user_nickname") or "").strip()
+            if (
+                watch_title
+                and comment_nick
+                and not is_placeholder_watch_title(
+                    watch_title, watch.platform, watch.kind, watch.aweme_id, watch.sec_uid
+                )
+            ):
+                return comment_nick == watch_title
+        return False
+
     async def _ingest(self, watch_id, aweme_id, fresh, name, work_desc, first_scan,
-                      platform="douyin") -> int:
+                      platform="douyin", work_url: str = "") -> int:
         """fresh: parse_comment 结果(无 aweme_id)。入库 + 按时间水位线推送。"""
         if not fresh:
             return 0
+        allowed_fields = {
+            "comment_id", "text", "user_nickname", "user_sec_uid",
+            "ip_label", "like_count", "create_time", "reply_to", "is_author",
+        }
+        author_only = False
+        enriched: list[dict] = []
         with get_session() as s:
-            times = s.exec(select(CommentRecord.create_time)
-                           .where(CommentRecord.watch_id == watch_id)
-                           .where(CommentRecord.aweme_id == aweme_id)).all()
-            prev_max = max([t for t in times if t] or [0])
+            watch = s.get(CommentWatch, watch_id)
+            author_only = bool(getattr(watch, "author_only_notify", False))
+            rows = s.exec(
+                select(CommentRecord.create_time, CommentRecord.is_author)
+                .where(CommentRecord.watch_id == watch_id)
+                .where(CommentRecord.aweme_id == aweme_id)
+            ).all()
+            prev_max = max([t for t, _ in rows if t] or [0])
+            prev_author_max = max([t for t, is_a in rows if t and is_a] or [0])
             for c in fresh:
+                is_auth = self._is_watch_author_comment(c, watch)
+                item = {k: v for k, v in c.items() if k in allowed_fields}
+                item["is_author"] = is_auth
+                enriched.append(item)
                 s.add(CommentRecord(platform=platform, watch_id=watch_id,
-                                    aweme_id=aweme_id, **c))
+                                    aweme_id=aweme_id, **item))
             s.commit()
-        newer = [c for c in fresh if c["create_time"] > prev_max]
-        if not first_scan and newer:
-            await self._notify_comments(name, work_desc, newer)
+        if not first_scan:
+            if author_only:
+                watermark = prev_author_max if prev_author_max > 0 else prev_max
+                author_newer = [
+                    c for c in enriched
+                    if c.get("is_author") and int(c.get("create_time") or 0) > watermark
+                ]
+                if author_newer:
+                    await self._notify_comments(
+                        name, work_desc, author_newer,
+                        author_only=True, work_url=work_url,
+                    )
+            else:
+                newer = [c for c in enriched if int(c.get("create_time") or 0) > prev_max]
+                if newer:
+                    await self._notify_comments(
+                        name, work_desc, newer,
+                        author_only=False, work_url=work_url,
+                    )
         return len(fresh)
 
     def _comment_watch_settings(self, watch_id: int) -> dict:

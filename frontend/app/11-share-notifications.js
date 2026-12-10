@@ -726,6 +726,7 @@ function downloadShareLink(button = null) { return runShareDownload(true, button
 const N_TEMPLATES = {
   bark: '{\n  "key": "你的Bark设备key",\n  "server": "https://api.day.app"\n}',
   dingtalk: '{\n  "webhook": "https://oapi.dingtalk.com/robot/send?access_token=xxx",\n  "secret": "加签密钥(可选)",\n  "keyword": "关键词(可选)"\n}',
+  feishu: '{\n  "webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/xxx",\n  "secret": "签名校验密钥(可选)",\n  "keyword": "关键词(可选)"\n}',
   telegram: '{\n  "bot_token": "123:abc",\n  "chat_id": "你的chat_id"\n}',
 };
 function onTypeChange() {
@@ -761,7 +762,7 @@ async function refreshChannels() {
       <button class="ghost sm" onclick="testChannel(${c.id})">测试</button>
       <button class="ghost sm" onclick="toggleChannel(${c.id}, ${!c.enabled})">${c.enabled ? "停用" : "启用"}</button>
       <button class="ghost sm danger" onclick="delChannel(${c.id})">${ic("i-trash")}删除</button>
-    </td></tr>`).join("") || empty(3, "还没有通知渠道", "i-bell", "配置 Bark、钉钉或 Telegram，接收新作品与评论提醒。", "notifications");
+    </td></tr>`).join("") || empty(3, "还没有通知渠道", "i-bell", "配置 Bark、钉钉、飞书或 Telegram，接收新作品与评论提醒。", "notifications");
 }
 async function refreshWebhooks() {
   if (!$("wh-table")) return;

@@ -290,6 +290,17 @@ class NoteTargetScanMixin:
                 }
                 for m in aw.medias
             ]) if aw.medias else ""
+            if not getattr(aw, "source_url", "") and aw.aweme_id:
+                from urllib.parse import urlencode
+                qs = {}
+                if note_tok:
+                    qs["xsec_token"] = note_tok
+                    if note_source:
+                        qs["xsec_source"] = note_source
+                aw.source_url = (
+                    f"https://www.xiaohongshu.com/explore/{aw.aweme_id}"
+                    + (f"?{urlencode(qs)}" if qs else "")
+                )
             rec = ContentRecord(
                 platform="xhs", target_id=target_id, aweme_id=aw.aweme_id, desc=aw.desc,
                 media_type=aw.media_type, quality=aw.quality_label,
@@ -375,7 +386,7 @@ class NoteTargetScanMixin:
         if target_avatar:
             thumb_cache.schedule_thumb_prewarm([target_avatar], platform="xhs", proxy=proxy)
 
-        captured = [aw for _, aw, _ in new_records if aw.medias]
+        captured = [aw for _, aw, _ in new_records]
         if captured and not first_scan:
             await self._notify_new(target_name, captured)
 
@@ -675,6 +686,17 @@ class NoteTargetScanMixin:
                 }
                 for m in aw.medias
             ]) if aw.medias else ""
+            if not getattr(aw, "source_url", "") and aw.aweme_id:
+                from urllib.parse import urlencode
+                qs = {}
+                if note_tok:
+                    qs["xsec_token"] = note_tok
+                    if note_source:
+                        qs["xsec_source"] = note_source
+                aw.source_url = (
+                    f"https://www.rednote.com/zh/discovery/item/{aw.aweme_id}"
+                    + (f"?{urlencode(qs)}" if qs else "")
+                )
             rec = ContentRecord(
                 platform="rednote", target_id=target_id, aweme_id=aw.aweme_id, desc=aw.desc,
                 media_type=aw.media_type, quality=aw.quality_label,
@@ -747,7 +769,7 @@ class NoteTargetScanMixin:
         if target_avatar:
             thumb_cache.schedule_thumb_prewarm([target_avatar], platform="rednote", proxy=proxy)
 
-        captured = [aw for _, aw, _ in new_records if aw.medias]
+        captured = [aw for _, aw, _ in new_records]
         if captured and not first_scan:
             await self._notify_new(target_name, captured)
 

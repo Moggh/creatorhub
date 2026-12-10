@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 MASK = "********"
 _PUBLIC = {"bark": {"server"}, "dingtalk": {"keyword"},
-           "telegram": {"chat_id", "api_base"}}
+           "feishu": {"keyword"}, "telegram": {"chat_id", "api_base"}}
 
 
 def parse_config(raw: str) -> dict:
