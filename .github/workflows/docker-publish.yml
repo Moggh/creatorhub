@@ -1,0 +1,138 @@
+name: Build and Push Docker Image
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional extra image tag (e.g. test)
+        required: false
+        default: ""
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+            type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
+
+      - name: Build Docker image for smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: creatorhub:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run container smoke test
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker logs creatorhub-smoke || true
+            docker rm -f creatorhub-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name creatorhub-smoke \
+            --shm-size=1g \
+            -p 18000:8000 \
+            -p 16080:6080 \
+            -e CREATORHUB_ALLOW_REMOTE=1 \
+            -e CREATORHUB_AUTH_USER=tester \
+            -e CREATORHUB_AUTH_PASS=secret123 \
+            -e VNC_PASSWORD=secret123 \
+            creatorhub:smoke
+
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18000/health >/dev/null 2>&1; then
+              echo "Health endpoint is ready."
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18000/health
+
+          # Unauthenticated root must return 401
+          code_unauth="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/)"
+          echo "Unauth status: ${code_unauth}"
+          test "${code_unauth}" = "401"
+
+          # Authenticated root must return 200
+          code_auth="$(curl -s -o /dev/null -w '%{http_code}' -u tester:secret123 http://127.0.0.1:18000/)"
+          echo "Auth status: ${code_auth}"
+          test "${code_auth}" = "200"
+
+          # Reverse-proxy same-origin API call must succeed (not 403)
+          code_proxy="$(curl -s -o /dev/null -w '%{http_code}' -u tester:secret123 \
+            -H 'Origin: https://demo.example.com' \
+            -H 'X-Forwarded-Proto: https' \
+            -H 'X-Forwarded-Host: demo.example.com' \
+            http://127.0.0.1:18000/api/monitors)"
+          echo "Forwarded same-origin API status: ${code_proxy}"
+          test "${code_proxy}" = "200"
+
+          # Cross-origin API call must be rejected with 403
+          code_cross="$(curl -s -o /dev/null -w '%{http_code}' -u tester:secret123 \
+            -H 'Origin: https://evil.example.com' \
+            http://127.0.0.1:18000/api/monitors)"
+          echo "Cross-origin API status: ${code_cross}"
+          test "${code_cross}" = "403"
+
+          # noVNC web endpoint must respond
+          curl -fsS http://127.0.0.1:16080/ >/dev/null
+
+          # Verify Chrome, Node, FFmpeg, and XHS Node signer inside container
+          docker exec creatorhub-smoke google-chrome-stable --version
+          docker exec creatorhub-smoke google-chrome-stable --no-sandbox --disable-dev-shm-usage --headless --dump-dom about:blank >/dev/null
+          docker exec creatorhub-smoke node -v
+          docker exec creatorhub-smoke ffmpeg -version | head -n 1
+          docker exec creatorhub-smoke python -c "from app.platforms.xhs import creator_sign; assert creator_sign.available(), 'XHS node signer unavailable'; print('XHS signer OK')"
+
+      - name: Push verified Docker image to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha

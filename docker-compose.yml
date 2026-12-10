@@ -1,0 +1,29 @@
+services:
+  creatorhub:
+    image: ghcr.io/moggh/creatorhub:latest
+    # 本地自行构建时可取消下行注释：
+    # build: .
+    container_name: creatorhub
+    restart: unless-stopped
+    shm_size: "2gb"
+    ports:
+      - "8000:8000"   # CreatorHub Web 控制台
+      - "6080:6080"   # noVNC 远程桌面（用于扫码登录 & 过小红书安全验证）
+    environment:
+      TZ: Asia/Shanghai
+      # 放开仅本机 127.0.0.1 访问限制
+      CREATORHUB_ALLOW_REMOTE: "1"
+      # Web 控制台 HTTP Basic Auth（强烈建议修改为强密码！）
+      CREATORHUB_AUTH_USER: admin
+      CREATORHUB_AUTH_PASS: change_me_please
+      # 可选：限制允许访问的 Host/域名（逗号分隔，留空不限制）
+      # CREATORHUB_ALLOWED_HOSTS: "creator.example.com,192.168.1.10"
+      # noVNC 远程桌面开关与密码（未填 VNC_PASSWORD 时默认复用 CREATORHUB_AUTH_PASS）
+      ENABLE_NOVNC: "true"
+      VNC_PASSWORD: change_me_please
+      VNC_RESOLUTION: 1280x800x24
+      # 配置文件自动落盘到 data 目录，避免宿主机挂载单文件变成目录
+      CREATORHUB_CONFIG_PATH: /app/data/config.yaml
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs

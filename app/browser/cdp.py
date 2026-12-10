@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import signal
 import shutil
 import socket
@@ -242,6 +243,26 @@ class ChromeLocator:
         return None
 
 
+def container_chrome_args() -> list[str]:
+    """Return optional Linux container Chromium flags controlled by env vars."""
+    args: list[str] = []
+    if os.environ.get("CREATORHUB_CHROME_NO_SANDBOX", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }:
+        args.extend((
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
+            "--disable-dev-shm-usage",
+        ))
+    extra = os.environ.get("CREATORHUB_CHROME_EXTRA_ARGS", "").strip()
+    if extra:
+        try:
+            args.extend(shlex.split(extra))
+        except ValueError:
+            args.extend(extra.split())
+    return args
+
+
 def chrome_launch_args(
         profile_dir: Path, port: int,
         proxy_server: str = "",
@@ -273,6 +294,9 @@ def chrome_launch_args(
         args.append("--proxy-bypass-list=channels.weixin.qq.com")
     if str(webrtc_mode or "conceal").strip().lower() != "allow":
         args.extend(_WEBRTC_PROXY_ARGS)
+    for flag in container_chrome_args():
+        if flag not in args:
+            args.append(flag)
     args.append("about:blank")
     return args
 

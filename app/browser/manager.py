@@ -45,8 +45,9 @@ from .identity import (
     webrtc_disable_script,
 )
 from .cdp import (CdpLaunchError, CdpProfileConflictError, CdpProxyError,
-                  CdpProxyAuthController, XhsCdpBackend, profile_is_locked,
-                  sync_profile_webrtc_preferences)
+                  CdpProxyAuthController, XhsCdpBackend,
+                  container_chrome_args as _container_chrome_args,
+                  profile_is_locked, sync_profile_webrtc_preferences)
 from .proxy import (HttpProxyAuthRelay, ProxyConfigError, ProxyPlan,
                     Socks5AuthRelay, try_proxy_plan)
 from .storage_state import capture_context_storage_state
@@ -798,11 +799,15 @@ class BrowserManager:
         账号 UA 池写死了 Chrome 版本,但真实内核可能是另一版本 —— 二者不一致时,
         Sec-CH-UA 请求头 / navigator.userAgentData 由真实内核发出,会和 UA 字符串对不上,
         成为自动化特征。这里读一次真实 UA,后续把账号 UA 的版本号归一到它。"""
+        container_args = _container_chrome_args()
         for channel in ("chrome", None):
             launch_kwargs: Dict[str, Any] = {
                 "headless": True,
                 "timeout": 8000,
             }
+            if container_args:
+                launch_kwargs["args"] = list(container_args)
+                launch_kwargs["chromium_sandbox"] = False
             if channel:
                 launch_kwargs["channel"] = channel
             try:
@@ -1594,6 +1599,14 @@ class BrowserManager:
                     ignore_default_args.append(
                         f'--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE {socks_host}"'
                     )
+        container_args = _container_chrome_args()
+        if container_args:
+            merged_args = list(kwargs.get("args") or [])
+            for flag in container_args:
+                if flag not in merged_args:
+                    merged_args.append(flag)
+            kwargs["args"] = merged_args
+            kwargs["chromium_sandbox"] = False
         if ignore_default_args:
             kwargs["ignore_default_args"] = ignore_default_args
         ctx = None
