@@ -11667,6 +11667,68 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 多账号轮询选择器 */
+.acc-pool-wrap {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.acc-pool-wrap[hidden] {
+  display: none !important;
+}
+.acc-pool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.acc-pool-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.acc-pool-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.acc-pool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.acc-pool-chip:hover {
+  border-color: var(--acc-ring);
+}
+.acc-pool-chip.is-checked {
+  background: var(--acc-soft);
+  border-color: var(--acc-ring);
+  color: var(--acc);
+  font-weight: 600;
+}
+.acc-pool-chip input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
 </style>
 <link rel="stylesheet" href="/static/appearance.css">
 <link rel="stylesheet" href="/static/workbench.css">
@@ -12945,6 +13007,17 @@
               <option value="all">全部作品</option><option value="video">仅视频</option>
               <option value="images">仅图集</option><option value="none">仅记录，不下载</option>
           </select><p id="t-download-conflict" class="field-help" style="color:var(--warn)" hidden></p></div>
+        </div>
+        <div id="t-acc-pool-wrap" class="acc-pool-wrap" hidden>
+          <div class="acc-pool-head">
+            <label class="field" style="margin:0">多账号轮询池（可选）<span class="field-scope">勾选 2 个及以上自动轮换抓取</span></label>
+            <div class="acc-pool-actions">
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('t-acc-pool','t-acc',true)">全选轮询</button>
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('t-acc-pool','t-acc',false)">仅用单号</button>
+            </div>
+          </div>
+          <div id="t-acc-pool" class="acc-pool-list"></div>
+          <p class="field-help" style="margin:0">勾选多个账号后，每轮监控自动轮换使用并跳过失效、风控冷却或正忙的账号。</p>
         </div>
         <div id="t-dl-keywords-wrap">
           <label class="field" for="t-dl-keywords">下载关键词过滤(可选) <span class="field-scope">留空下载全部</span></label>
@@ -15726,6 +15799,17 @@
               <option value="300">每 5 分钟</option><option value="600" selected>每 10 分钟</option><option value="1800">每 30 分钟</option><option value="3600">每小时</option>
               <option value="custom">自定义…</option>
           </select><p id="w-interval-help" class="field-help">支持秒、分钟和自定义间隔；实际执行仍受任务耗时、错峰和账号限制影响。</p></div>
+        </div>
+        <div id="w-acc-pool-wrap" class="acc-pool-wrap" hidden>
+          <div class="acc-pool-head">
+            <label class="field" style="margin:0">多账号轮询池（可选）<span class="field-scope">勾选 2 个及以上自动轮换抓取</span></label>
+            <div class="acc-pool-actions">
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('w-acc-pool','w-acc',true)">全选轮询</button>
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('w-acc-pool','w-acc',false)">仅用单号</button>
+            </div>
+          </div>
+          <div id="w-acc-pool" class="acc-pool-list"></div>
+          <p class="field-help" style="margin:0">勾选多个账号后，每轮评论抓取自动轮换使用并跳过失效、风控冷却或正忙的账号。</p>
         </div>
         <div class="meta-fields">
           <div>

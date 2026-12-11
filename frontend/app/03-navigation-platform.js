@@ -944,6 +944,7 @@ function applyMonitorForm(resetFeedback = true) {
   const isSph = PLATFORM === "shipinhao";
   if ($("t-acc-wrap")) $("t-acc-wrap").style.display = isSph ? "none" : "";
   if (isSph && $("t-acc")) $("t-acc").value = "";
+  if (isSph && $("t-acc-pool-wrap")) $("t-acc-pool-wrap").hidden = true;
   const supportsBackfill = !["xhs", "rednote"].includes(PLATFORM);
   if ($("t-backfill-wrap")) $("t-backfill-wrap").style.display = supportsBackfill ? "" : "none";
   if ($("t-backfill") && _LAST_MONITOR_PLATFORM !== PLATFORM) {

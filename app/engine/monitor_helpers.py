@@ -326,6 +326,42 @@ def _douyin_scan_since(monitor_since: int, known_create_times: list[int]) -> int
     return min(monitor_since, latest_known) if latest_known else monitor_since
 
 
+def parse_account_ids(raw: str | list | tuple | None, fallback_id: int | None = None) -> list[int]:
+    """Parse deduplicated positive account IDs preserving order, falling back to single account_id."""
+    items: list = []
+    if isinstance(raw, (list, tuple)):
+        items = list(raw)
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                items = parsed
+        except Exception:
+            items = [x.strip() for x in raw.split(",") if x.strip()]
+    out: list[int] = []
+    seen: set[int] = set()
+    for val in items:
+        try:
+            aid = int(val)
+        except (TypeError, ValueError):
+            continue
+        if aid > 0 and aid not in seen:
+            seen.add(aid)
+            out.append(aid)
+    if not out and fallback_id:
+        try:
+            fid = int(fallback_id)
+            if fid > 0:
+                out.append(fid)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def dump_account_ids(ids: list[int] | tuple[int, ...] | None) -> str:
+    return json.dumps(parse_account_ids(ids), separators=(",", ":"))
+
+
 def _round_robin_by_account(rows: list[tuple[int, int | None]]) \
         -> list[tuple[int, int | None]]:
     """Interleave due rows so one account cannot monopolize a scheduler burst."""

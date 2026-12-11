@@ -466,14 +466,15 @@ async function addWatch() {
   if (!url_or_id) { toast("请粘贴作品链接 / 账号主页 / ID", "err"); return; }
   const kind = $("w-kind").value;
   const mode = PLATFORM === "douyin" && kind !== "video" ? $("w-mode").value : "public";
-  if (mode === "creator" && !$("w-acc").value) {
-    toast("创作中心模式必须选择一个已完成创作者登录的抖音账号", "err"); return;
+  const selectedAccIds = PLATFORM === "shipinhao" ? [] : getSelectedAccountPool("w-acc-pool", "w-acc");
+  if (mode === "creator" && !selectedAccIds.length) {
+    toast("创作中心模式必须至少选择一个已完成创作者登录的抖音账号", "err"); return;
   }
-  if (WATCH_ACCOUNT_REQUIRED.includes(PLATFORM) && !$("w-acc").value) {
+  if (WATCH_ACCOUNT_REQUIRED.includes(PLATFORM) && !selectedAccIds.length) {
     const platformName = PF_NAME[PLATFORM] || "当前平台";
     const available = ACCOUNTS.filter(a => a.status === "active" && (a.has_storage || a.has_creator));
     if (!available.length) { toast("请先在「账号矩阵」里完成" + platformName + "登录", "err"); switchTab("accounts"); return; }
-    toast(platformName + "评论监控必须选择一个已登录账号", "err"); return;
+    toast(platformName + "评论监控必须至少选择一个已登录账号", "err"); return;
   }
   $("w-msg").textContent = "解析中…";
   await withBusy(btn, "解析中", async () => {
@@ -483,7 +484,8 @@ async function addWatch() {
         body: JSON.stringify({
           url_or_id, platform: PLATFORM, kind,
           mode,
-          account_id: PLATFORM === "shipinhao" ? null : ($("w-acc").value ? +$("w-acc").value : null),
+          account_id: selectedAccIds[0] ?? null,
+          account_ids: selectedAccIds,
           interval_seconds: monitorIntervalSeconds("w-interval"),
           recent_works: kind === "video" ? 0 : +$("w-recent").value,
           recent_days: kind === "video" ? 0 : +$("w-days").value,
@@ -581,9 +583,13 @@ function watchRow(w) {
   const kindLabel = w.kind === "video" ? (isNotePlatform ? "笔记" : "视频") : (isNotePlatform ? "创作者" : "账号");
   const srcLabel = isNotePlatform ? "公开" : (SRC[w.mode] || w.mode);
   const selected = selWatch.has(w.id);
+  const accTag = formatAccountPoolTag(w, {
+    required: WATCH_ACCOUNT_REQUIRED.includes(w.platform),
+    shipinhao: w.platform === "shipinhao",
+  });
   return `<tr${selected ? ' class="is-selected"' : ""}>
     <td class="task-check-cell"><label class="task-selection" title="选择此评论监控"><input type="checkbox" data-id="${w.id}" aria-label="选择评论监控 ${base}" onchange="watchToggleOne(${w.id}, this.checked)"${selected ? " checked" : ""}></label></td>
-    <td><div class="user-cell">${w.avatar ? `<img class="avatar" src="${esc(safeMediaUrl(w.avatar))}" referrerpolicy="no-referrer">` : `<span class="wb-avatar-fallback" style="width:30px;height:30px;flex:0 0 30px;font-size:13px;border-radius:50%" aria-hidden="true">${esc((watchBaseName(w) || "评").slice(0, 1))}</span>`}<div><span title="${base}">${base}</span>${w.alias ? `<div class="alias-line" title="${esc(w.alias)}">${esc(w.alias)}</div>` : ""}</div></div></td>
+    <td><div class="user-cell">${w.avatar ? `<img class="avatar" src="${esc(safeMediaUrl(w.avatar))}" referrerpolicy="no-referrer">` : `<span class="wb-avatar-fallback" style="width:30px;height:30px;flex:0 0 30px;font-size:13px;border-radius:50%" aria-hidden="true">${esc((watchBaseName(w) || "评").slice(0, 1))}</span>`}<div><span title="${base}">${base}</span>${w.alias ? `<div class="alias-line" title="${esc(w.alias)}">${esc(w.alias)}</div>` : ""}${accTag}</div></div></td>
     <td>${metaChips(w)}</td>
     <td>${kindLabel} · <span class="mut">${srcLabel}</span>${w.author_only_notify ? ` <span class="meta-chip" title="仅当被监控博主本人发表新评论或回复时推送通知">仅推博主</span>` : ""}</td>
     <td class="num"><button type="button" class="ghost sm monitor-record-link" data-comment-records="${w.id}" onclick="showWatchRecords('comment',${w.id})">查看记录 <span>${fmtNum(w.comment_count || 0)}</span></button></td>
@@ -629,9 +635,13 @@ async function editWatchMeta(id) {
   const item = watchById(id); if (!item) return;
   const allAccounts = ACCOUNTS.filter(a => a.platform === item.platform && a.status !== "invalid");
   const canCreator = item.platform === "douyin" && item.kind === "user";
+  const getWatchPoolAccounts = (modeVal) => {
+    const creatorOnly = canCreator && modeVal === "creator";
+    return creatorOnly ? allAccounts.filter(a => a.has_creator) : _preferCrawlAccounts(allAccounts);
+  };
   const buildWatchAccountOptions = (modeVal) => {
     const creatorOnly = canCreator && modeVal === "creator";
-    const list = creatorOnly ? allAccounts.filter(a => a.has_creator) : _preferCrawlAccounts(allAccounts);
+    const list = getWatchPoolAccounts(modeVal);
     const ph = creatorOnly
       ? (list.length ? "请选择创作者账号(必选)" : "无创作者账号，请先创作者登录")
       : (item.account_id ? "保持当前绑定" : "不指定账号");
@@ -653,20 +663,31 @@ async function editWatchMeta(id) {
   ]);
   const value = await new Promise(res => {
     _uiResolve = res; _uiCancelVal = null;
-    _uiGetVal = () => ({
-      alias: $("ew-alias").value.trim(),
-      group_name: getMetaValue("ew-group").trim(),
-      tags: parseTags(getMetaValue("ew-tags")),
-      interval_seconds: monitorIntervalSeconds("ew-interval"),
-      account_id: item.platform === "shipinhao"
-        ? null
-        : ($("ew-account") && $("ew-account").value ? +$("ew-account").value : null),
-      mode: $("ew-mode") ? $("ew-mode").value : "public",
-      recent_works: $("ew-recent") ? +$("ew-recent").value : item.recent_works || 0,
-      recent_days: $("ew-days") ? +$("ew-days").value : item.recent_days || 0,
-      max_scrolls: $("ew-depth") ? +$("ew-depth").value : item.max_scrolls || 0,
-      author_only_notify: $("ew-author-only") ? $("ew-author-only").value === "1" : !!item.author_only_notify,
-    });
+    _uiGetVal = () => {
+      const poolWrap = $("ew-acc-pool-wrap");
+      const poolVisible = !!(poolWrap && !poolWrap.hidden);
+      const selectedIds = item.platform === "shipinhao"
+        ? []
+        : getSelectedAccountPool("ew-acc-pool", "ew-account");
+      const payload = {
+        alias: $("ew-alias").value.trim(),
+        group_name: getMetaValue("ew-group").trim(),
+        tags: parseTags(getMetaValue("ew-tags")),
+        interval_seconds: monitorIntervalSeconds("ew-interval"),
+        account_id: item.platform === "shipinhao"
+          ? null
+          : (selectedIds[0] ?? null),
+        mode: $("ew-mode") ? $("ew-mode").value : "public",
+        recent_works: $("ew-recent") ? +$("ew-recent").value : item.recent_works || 0,
+        recent_days: $("ew-days") ? +$("ew-days").value : item.recent_days || 0,
+        max_scrolls: $("ew-depth") ? +$("ew-depth").value : item.max_scrolls || 0,
+        author_only_notify: $("ew-author-only") ? $("ew-author-only").value === "1" : !!item.author_only_notify,
+      };
+      if (item.platform !== "shipinhao" && (poolVisible || selectedIds.length)) {
+        payload.account_ids = selectedIds;
+      }
+      return payload;
+    };
     $("ui-body").innerHTML = `
       <fieldset class="monitor-config-group">
         <legend>标识与归类</legend>
@@ -686,6 +707,17 @@ async function editWatchMeta(id) {
             ? ""
             : `<div><label class="field" for="ew-account">抓取账号</label><select id="ew-account">${buildWatchAccountOptions(initialMode)}</select></div>`}
         </div>
+        ${item.platform === "shipinhao" ? "" : `<div id="ew-acc-pool-wrap" class="acc-pool-wrap" hidden>
+          <div class="acc-pool-head">
+            <label class="field" style="margin:0">多账号轮询池 <span class="field-scope">勾选 2 个及以上自动轮换抓取</span></label>
+            <div class="acc-pool-actions">
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('ew-acc-pool','ew-account',true)">全选轮询</button>
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('ew-acc-pool','ew-account',false)">仅用单号</button>
+            </div>
+          </div>
+          <div id="ew-acc-pool" class="acc-pool-list"></div>
+          <div class="field-help" style="margin:0">每次扫描按顺序轮换已勾选账号，自动跳过登录失效、风控冷却或正忙的账号。</div>
+        </div>`}
         ${canCreator ? `<div><label class="field" for="ew-mode">评论来源</label>
           <select id="ew-mode"><option value="public">公开评论区</option><option value="creator">创作中心（仅自有账号）</option></select></div>` : ""}
         ${item.kind === "user" ? `<div class="row">
@@ -701,6 +733,13 @@ async function editWatchMeta(id) {
     setMetaValue("ew-group", item.group_name || ""); setMetaValue("ew-tags", itemTags(item).join(","));
     setupMonitorInterval("ew-interval", item.interval_seconds || 600);
     if ($("ew-account")) $("ew-account").value = item.account_id ? String(item.account_id) : "";
+    if (item.platform !== "shipinhao") {
+      renderAccountPoolPicker(
+        "ew-acc-pool", "ew-acc-pool-wrap", "ew-account",
+        getWatchPoolAccounts(initialMode), accountPoolIds(item),
+        { preferCrawler: !(canCreator && initialMode === "creator") },
+      );
+    }
     if ($("ew-mode")) {
       $("ew-mode").value = initialMode;
       $("ew-mode").addEventListener("change", () => {
@@ -708,10 +747,19 @@ async function editWatchMeta(id) {
         if (!accSel) return;
         const prev = accSel.value;
         const m = $("ew-mode").value;
+        const prevPool = getSelectedAccountPool("ew-acc-pool", "ew-account");
         accSel.innerHTML = buildWatchAccountOptions(m);
         if ([...accSel.options].some(o => o.value === prev)) accSel.value = prev;
         else if (m === "creator" && accSel.options.length > 1) accSel.value = accSel.options[1].value;
         accSel._csSync?.();
+        const modeAccs = getWatchPoolAccounts(m);
+        const filteredIds = prevPool.filter(pid => modeAccs.some(a => a.id === pid));
+        const nextIds = filteredIds.length ? filteredIds : (accSel.value ? [+accSel.value] : []);
+        renderAccountPoolPicker(
+          "ew-acc-pool", "ew-acc-pool-wrap", "ew-account",
+          modeAccs, nextIds,
+          { preferCrawler: !(canCreator && m === "creator") },
+        );
       });
     }
     if ($("ew-recent")) $("ew-recent").value = String(item.recent_works || 0);

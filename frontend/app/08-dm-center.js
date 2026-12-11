@@ -311,6 +311,153 @@ function accOptions(list, ph, opts = {}) {
   return `<option value="">${ph}</option>` +
     ordered.map(a => `<option value="${a.id}">${esc(a.nickname)}${a.has_creator ? " · 创作号" : ""}${_accountRoleTag(a, !!opts.preferCrawler)}${a.status === "invalid" ? "（登录失效）" : ""}</option>`).join("");
 }
+function accountPoolIds(item) {
+  const raw = Array.isArray(item?.account_ids) ? item.account_ids : [];
+  const out = [];
+  const seen = new Set();
+  for (const val of raw) {
+    const id = Number(val);
+    if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  if (!out.length && item?.account_id) {
+    const id = Number(item.account_id);
+    if (Number.isInteger(id) && id > 0) out.push(id);
+  }
+  return out;
+}
+function formatAccountPoolTag(item, { required = false, shipinhao = false } = {}) {
+  const ids = accountPoolIds(item);
+  const accs = ids.map(id => ACCOUNTS.find(a => a.id === id)).filter(Boolean);
+  const primary = ACCOUNTS.find(a => a.id === item?.account_id) || accs[0] || null;
+  if (shipinhao) {
+    return `<div class="mut" style="font-size:11px;margin-top:2px">${primary ? `通道：本机微信客户端（附账号:${esc(primary.nickname)}）` : "通道：本机微信客户端"}</div>`;
+  }
+  if (ids.length > 1) {
+    const names = ids.map(id => {
+      const found = ACCOUNTS.find(a => a.id === id);
+      return found ? found.nickname : `#${id}`;
+    });
+    const tip = `多账号轮询（${names.join(" / ")}）${primary ? ` · 上次/当前：${primary.nickname}` : ""}`;
+    return `<div class="mut" style="font-size:11px;margin-top:2px" title="${esc(tip)}">轮询 ${ids.length} 号：${esc(names.join(" / "))}</div>`;
+  }
+  if (primary) {
+    return `<div class="mut" style="font-size:11px;margin-top:2px">账号:${esc(primary.nickname)}</div>`;
+  }
+  if (ids.length === 1) {
+    return `<div class="mut" style="font-size:11px;margin-top:2px">账号:#${ids[0]}</div>`;
+  }
+  if (required) {
+    return `<div class="ic-text" style="font-size:11px;margin-top:2px;color:var(--danger)">${ic("i-info")}未绑定账号</div>`;
+  }
+  return `<div class="mut" style="font-size:11px;margin-top:2px">匿名抓取（未绑号）</div>`;
+}
+function syncAccountPoolChipStyles(poolId) {
+  const pool = $(poolId);
+  if (!pool) return;
+  pool.querySelectorAll(".acc-pool-chip").forEach(lbl => {
+    const cb = lbl.querySelector('input[type="checkbox"]');
+    lbl.classList.toggle("is-checked", !!cb?.checked);
+  });
+}
+function getSelectedAccountPool(poolId, primarySelectId = "") {
+  const pool = $(poolId);
+  const wrap = $(poolId + "-wrap");
+  if (pool && wrap && !wrap.hidden) {
+    const ids = [...pool.querySelectorAll('input[type="checkbox"][data-acc-id]:checked')]
+      .map(cb => Number(cb.dataset.accId))
+      .filter(id => Number.isInteger(id) && id > 0);
+    return [...new Set(ids)];
+  }
+  const sel = primarySelectId ? $(primarySelectId) : null;
+  if (sel && sel.value) {
+    const id = Number(sel.value);
+    if (Number.isInteger(id) && id > 0) return [id];
+  }
+  return [];
+}
+function onAccountPoolCheckboxChange(poolId, primarySelectId = "") {
+  syncAccountPoolChipStyles(poolId);
+  const sel = primarySelectId ? $(primarySelectId) : null;
+  if (!sel) return;
+  const ids = getSelectedAccountPool(poolId, "");
+  const nextVal = ids.length ? String(ids[0]) : "";
+  if (sel.value !== nextVal && (!nextVal || [...sel.options].some(o => o.value === nextVal))) {
+    sel.value = nextVal;
+    sel._csSync?.();
+  }
+}
+function toggleAccountPoolAll(poolId, primarySelectId, selectAll) {
+  const pool = $(poolId);
+  if (!pool) return;
+  const cbs = [...pool.querySelectorAll('input[type="checkbox"][data-acc-id]')];
+  if (!cbs.length) return;
+  if (selectAll) {
+    cbs.forEach(cb => { cb.checked = true; });
+  } else {
+    const sel = primarySelectId ? $(primarySelectId) : null;
+    const keepId = (sel && sel.value) ? String(sel.value) : String(cbs[0].dataset.accId || "");
+    cbs.forEach(cb => { cb.checked = String(cb.dataset.accId || "") === keepId; });
+  }
+  onAccountPoolCheckboxChange(poolId, primarySelectId);
+}
+function syncPrimarySelectToPool(poolId, primarySelectId) {
+  const sel = primarySelectId ? $(primarySelectId) : null;
+  if (!sel || sel.dataset.poolSynced === poolId) return;
+  sel.dataset.poolSynced = poolId;
+  sel.addEventListener("change", () => {
+    const pool = $(poolId);
+    const wrap = $(poolId + "-wrap");
+    if (!pool || !wrap || wrap.hidden) return;
+    const cbs = [...pool.querySelectorAll('input[type="checkbox"][data-acc-id]')];
+    const val = String(sel.value || "");
+    if (!val) {
+      cbs.forEach(cb => { cb.checked = false; });
+    } else {
+      const checkedCount = cbs.filter(cb => cb.checked).length;
+      if (checkedCount <= 1) {
+        cbs.forEach(cb => { cb.checked = String(cb.dataset.accId || "") === val; });
+      } else {
+        const targetCb = cbs.find(cb => String(cb.dataset.accId || "") === val);
+        if (targetCb) targetCb.checked = true;
+      }
+    }
+    syncAccountPoolChipStyles(poolId);
+  });
+}
+function renderAccountPoolPicker(poolId, wrapId, primarySelectId, accounts, selectedIds = null, opts = {}) {
+  const pool = $(poolId);
+  const wrap = $(wrapId);
+  if (!pool || !wrap) return;
+  const ordered = opts.preferCrawler === false ? accounts : _preferCrawlAccounts(accounts);
+  if (ordered.length < 2) {
+    wrap.hidden = true;
+    pool.innerHTML = "";
+    return;
+  }
+  let chosen;
+  if (Array.isArray(selectedIds)) {
+    chosen = new Set(selectedIds.map(Number).filter(id => Number.isInteger(id) && id > 0));
+  } else {
+    const prev = [...pool.querySelectorAll('input[type="checkbox"][data-acc-id]:checked')]
+      .map(cb => Number(cb.dataset.accId))
+      .filter(id => ordered.some(a => a.id === id));
+    chosen = new Set(prev);
+    if (!chosen.size && primarySelectId && $(primarySelectId)?.value) {
+      const pid = Number($(primarySelectId).value);
+      if (ordered.some(a => a.id === pid)) chosen.add(pid);
+    }
+  }
+  pool.innerHTML = ordered.map(a => {
+    const checked = chosen.has(a.id);
+    const title = `${a.nickname}${a.has_creator ? " · 创作号" : ""}${_accountRoleTag(a, opts.preferCrawler !== false)}`;
+    return `<label class="acc-pool-chip${checked ? " is-checked" : ""}" title="${esc(title)}"><input type="checkbox" data-acc-id="${a.id}"${checked ? " checked" : ""} onchange="onAccountPoolCheckboxChange('${poolId}','${primarySelectId}')"><span>${esc(title)}</span></label>`;
+  }).join("");
+  wrap.hidden = false;
+  syncPrimarySelectToPool(poolId, primarySelectId);
+}
 function populateAccountSelect() {
   const sel = $("t-acc"); if (!sel) return;
   const current = sel.value;
@@ -332,6 +479,7 @@ function populateAccountSelect() {
   else sel.value = "";
   if ($("t-acc-wrap")) $("t-acc-wrap").style.display = channels ? "none" : "";
   if (sel._csSync) sel._csSync();
+  renderAccountPoolPicker("t-acc-pool", "t-acc-pool-wrap", "t-acc", channels ? [] : list, null, { preferCrawler: true });
 }
 function collectionRequiresAccount(platform = PLATFORM) {
   return platform !== "shipinhao";
@@ -404,6 +552,7 @@ function populateWatchAccount() {
   else sel.value = "";
   if ($("w-acc-wrap")) $("w-acc-wrap").style.display = channels ? "none" : "";
   if (sel._csSync) sel._csSync();
+  renderAccountPoolPicker("w-acc-pool", "w-acc-pool-wrap", "w-acc", channels ? [] : list, null, { preferCrawler: !creatorOnly });
 }
 function populateDanmakuAccount() {
   const sel = $("d-w-acc"); if (!sel) return;

@@ -9,7 +9,7 @@ from sqlmodel import select
 from app.browser import fetch_channels_comments, fetch_channels_works, fetch_comments, fetch_creator_comments, fetch_ks_comments, fetch_ks_videos, fetch_videos
 from app.browser.tiktok_fetcher import fetch_tiktok_comments, fetch_tiktok_profile_works
 from app.db import get_session
-from app.engine.monitor_helpers import log
+from app.engine.monitor_helpers import log, parse_account_ids
 from app.models import CommentRecord, CommentWatch, DouyinAccount
 from app.platforms.channels import ChannelsProtocolClient, flatten_channels_comments, parse_channels_comment, parse_channels_feed, parse_self_user as parse_channels_self_user
 from app.platforms.douyin import (
@@ -170,15 +170,25 @@ class CommentWatchMixin:
     async def _scan_comment_watches(self):
         from app.services.login_sessions import has_active_open_browser
 
-        due: list[tuple[int, int | None]] = []
+        due: list[tuple[int, list[int]]] = []
         with get_session() as s:
             ws = s.exec(select(CommentWatch).where(CommentWatch.enabled == True)).all()  # noqa: E712
             for w in ws:
                 if self._periodic_due(w, "comment_watch"):
-                    due.append((w.id, w.account_id))
-        for wid, aid in due:
-            if aid and (await has_active_open_browser(aid) or self.browser.lock_for(f"acc:{aid}").locked()):
-                continue
+                    aids = parse_account_ids(getattr(w, "account_ids", "[]"), w.account_id)
+                    due.append((w.id, aids))
+        for wid, aids in due:
+            if aids:
+                all_busy = True
+                for candidate_aid in aids:
+                    if not (
+                        await has_active_open_browser(candidate_aid)
+                        or self.browser.lock_for(f"acc:{candidate_aid}").locked()
+                    ):
+                        all_busy = False
+                        break
+                if all_busy:
+                    continue
             await self.scan_comment_watch(wid)
 
     async def scan_comment_watch(self, watch_id: int) -> dict:
@@ -187,9 +197,12 @@ class CommentWatchMixin:
             return {"ok": True, "new_comments": 0, "skipped": "正在抓取中"}
         self._inflight.add(key)
         try:
-            with get_session() as s:
-                w = s.get(CommentWatch, watch_id)
-                account_id = w.account_id if w else None
+            account_id = await self._select_rotation_account(
+                CommentWatch,
+                watch_id,
+                op_kind=OperationKind.READ_HEAVY,
+                check_busy=True,
+            )
             return await self._guarded_read_dict(
                 account_id, OperationKind.READ_HEAVY, key,
                 lambda: self._scan_comment_watch_locked(watch_id))

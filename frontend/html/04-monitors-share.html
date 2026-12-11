@@ -64,6 +64,17 @@
               <option value="images">仅图集</option><option value="none">仅记录，不下载</option>
           </select><p id="t-download-conflict" class="field-help" style="color:var(--warn)" hidden></p></div>
         </div>
+        <div id="t-acc-pool-wrap" class="acc-pool-wrap" hidden>
+          <div class="acc-pool-head">
+            <label class="field" style="margin:0">多账号轮询池（可选）<span class="field-scope">勾选 2 个及以上自动轮换抓取</span></label>
+            <div class="acc-pool-actions">
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('t-acc-pool','t-acc',true)">全选轮询</button>
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('t-acc-pool','t-acc',false)">仅用单号</button>
+            </div>
+          </div>
+          <div id="t-acc-pool" class="acc-pool-list"></div>
+          <p class="field-help" style="margin:0">勾选多个账号后，每轮监控自动轮换使用并跳过失效、风控冷却或正忙的账号。</p>
+        </div>
         <div id="t-dl-keywords-wrap">
           <label class="field" for="t-dl-keywords">下载关键词过滤(可选) <span class="field-scope">留空下载全部</span></label>
           <input id="t-dl-keywords" maxlength="600" autocomplete="off"

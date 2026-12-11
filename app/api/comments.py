@@ -11,6 +11,7 @@ from sqlmodel import select
 from app import runtime as app_runtime
 from app.db import get_session
 from app.engine.cadence import row_deadline
+from app.engine.monitor_helpers import dump_account_ids, parse_account_ids
 from app.models import CommentRecord, CommentWatch, DouyinAccount
 from app.platforms.bilibili import looks_like_bili_work, resolve_bili_mid, resolve_bili_work
 from app.platforms.channels import looks_like_photo as channels_looks_like_photo, parse_channels_url, resolve_channels_photo_id
@@ -38,6 +39,7 @@ class WatchIn(BaseModel):
     kind: str = "auto"                  # auto | video(单条视频/笔记) | user(账号/创作者)
     mode: str = "public"               # public | creator(仅抖音 user)
     account_id: int | None = None
+    account_ids: list[int] | None = None
     interval_seconds: int = 600
     recent_works: int = 0
     recent_days: int = 0
@@ -53,6 +55,7 @@ class WatchUpdate(BaseModel):
     interval_seconds: int | None = None
     mode: str | None = None
     account_id: int | None = None
+    account_ids: list[int] | None = None
     recent_works: int | None = None
     recent_days: int | None = None
     max_scrolls: int | None = None
@@ -69,7 +72,9 @@ def _watch_dict(w: CommentWatch) -> dict:
         "title": w.title, "avatar": w.avatar, "mode": w.mode,
         "alias": w.alias, "group_name": w.group_name,
         "tags": metadata_service._load_meta_tags(w.tags),
-        "account_id": w.account_id, "interval_seconds": w.interval_seconds,
+        "account_id": w.account_id,
+        "account_ids": parse_account_ids(getattr(w, "account_ids", "[]"), w.account_id),
+        "interval_seconds": w.interval_seconds,
         "recent_works": w.recent_works, "recent_days": w.recent_days,
         "max_scrolls": w.max_scrolls,
         "author_only_notify": bool(getattr(w, "author_only_notify", False)),
@@ -180,7 +185,9 @@ async def add_watch(body: WatchIn):
         raise HTTPException(400, "近期天数须为 0~365，0 表示跟随全局设置")
     if not 0 <= body.max_scrolls <= 50:
         raise HTTPException(400, "抓取深度须为 0~50，0 表示跟随全局设置")
-    eff_proxy = metadata_service._resolve_ephemeral_proxy(platform, body.account_id)
+    eff_account_ids = parse_account_ids(body.account_ids, body.account_id)
+    primary_account_id = eff_account_ids[0] if eff_account_ids else None
+    eff_proxy = metadata_service._resolve_ephemeral_proxy(platform, primary_account_id)
     if platform == "xhs":
         kind = body.kind
         if kind == "auto":
@@ -301,7 +308,7 @@ async def add_watch(body: WatchIn):
         mode = "public"
     elif platform == "tiktok":
         target_input, video_ref, profile_id = await metadata_service._resolve_tiktok_target(
-            target_input, proxy=eff_proxy, account_id=body.account_id
+            target_input, proxy=eff_proxy, account_id=primary_account_id
         )
         kind = body.kind if body.kind in {"auto", "video", "user"} else "auto"
         if kind == "auto":
@@ -470,15 +477,25 @@ async def add_watch(body: WatchIn):
         if mode == "creator":
             if kind != "user":
                 raise HTTPException(400, "创作中心模式只能用于「账号」类型")
-            with get_session() as s:
-                acc = s.get(DouyinAccount, body.account_id) if body.account_id else None
-                has_creator = bool(acc and acc.creator_storage_state)
-            if not has_creator:
+            if not eff_account_ids:
                 raise HTTPException(400, "创作中心模式需要选择一个已“创作者登录”的账号")
+            with get_session() as s:
+                for aid in eff_account_ids:
+                    acc = s.get(DouyinAccount, aid)
+                    if not (acc and acc.creator_storage_state):
+                        raise HTTPException(400, "创作中心模式需要所有已选账号均已完成“创作者登录”")
 
     with get_session() as s:
-        if body.account_id:
-            watch_acc = s.get(DouyinAccount, body.account_id)
+        require_watch_login = platform in {"xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"}
+        pname = {
+            "xhs": "小红书", "rednote": "海外小红书",
+            "instagram": "Instagram", "twitter": "Twitter",
+            "facebook": "Facebook", "youtube": "YouTube",
+        }.get(platform, "TikTok")
+        if require_watch_login and not eff_account_ids:
+            raise HTTPException(400, f"{pname} 评论监控必须至少选择一个登录有效的 {pname} 账号")
+        for aid in eff_account_ids:
+            watch_acc = s.get(DouyinAccount, aid)
             if (
                 watch_acc is not None
                 and mode == "public"
@@ -486,19 +503,15 @@ async def add_watch(body: WatchIn):
             ):
                 raise HTTPException(
                     400,
-                    "该账号角色设为「发布主号 (publish)」，禁止绑定公开作品评论轮询采集；请使用「创作中心模式」或改选「仅采集号 (crawler)」/「混合号 (hybrid)」",
+                    "所选账号中存在角色为「发布主号 (publish)」的账号，禁止绑定公开作品评论轮询采集；请使用「创作中心模式」或改选「仅采集号 (crawler)」/「混合号 (hybrid)」",
                 )
-        if platform in {"xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"}:
-            pname = {
-                "xhs": "小红书", "rednote": "海外小红书",
-                "instagram": "Instagram", "twitter": "Twitter",
-                "facebook": "Facebook", "youtube": "YouTube",
-            }.get(platform, "TikTok")
-            account = s.get(DouyinAccount, body.account_id) if body.account_id else None
-            if not account or account.platform != platform or account.status != "active":
-                raise HTTPException(400, f"{pname} 评论监控必须选择一个登录有效的 {pname} 账号")
-            if not (account.storage_state or account.creator_storage_state or account.cookie):
-                raise HTTPException(400, f"所选 {pname} 账号缺少登录会话，请重新登录")
+            if require_watch_login:
+                if not watch_acc or watch_acc.platform != platform or watch_acc.status != "active":
+                    raise HTTPException(400, f"{pname} 评论监控必须选择登录有效的 {pname} 账号")
+                if not (watch_acc.storage_state or watch_acc.creator_storage_state or watch_acc.cookie):
+                    raise HTTPException(400, f"所选 {pname} 账号缺少登录会话，请重新登录")
+            elif watch_acc is None or watch_acc.platform != platform:
+                raise HTTPException(400, "所选账号不存在或与评论监控平台不匹配")
         if kind == "video":
             dup = s.exec(select(CommentWatch).where(CommentWatch.platform == platform)
                          .where(CommentWatch.aweme_id == aweme_id)).first()
@@ -509,9 +522,9 @@ async def add_watch(body: WatchIn):
         if dup:
             raise HTTPException(409, "已存在相同的评论监控")
 
-    if platform == "douyin" and kind == "video" and body.account_id:
+    if platform == "douyin" and kind == "video" and primary_account_id:
         prefetched_title, prefetched_avatar = await _prefetch_douyin_video_meta(
-            aweme_id, body.account_id
+            aweme_id, primary_account_id
         )
         if prefetched_title:
             title = prefetched_title
@@ -529,7 +542,8 @@ async def add_watch(body: WatchIn):
         if dup:
             raise HTTPException(409, "已存在相同的评论监控")
         w = CommentWatch(platform=platform, kind=kind, aweme_id=aweme_id, sec_uid=sec_uid,
-                          xsec_token=xsec_token, mode=mode, account_id=body.account_id,
+                          xsec_token=xsec_token, mode=mode, account_id=primary_account_id,
+                          account_ids=dump_account_ids(eff_account_ids),
                           interval_seconds=body.interval_seconds, title=title, avatar=avatar,
                           recent_works=body.recent_works,
                           recent_days=body.recent_days,
@@ -571,34 +585,57 @@ async def update_watch(wid: int, body: WatchUpdate):
         if body.mode is not None and body.mode not in ("public", "creator"):
             raise HTTPException(400, "评论来源须为 public 或 creator")
         new_mode = body.mode if body.mode is not None else w.mode
-        new_account_id = body.account_id if body.account_id is not None else w.account_id
-        if body.account_id is not None:
-            acc = s.get(DouyinAccount, body.account_id)
-            if not acc or acc.platform != w.platform or acc.status != "active":
-                raise HTTPException(400, "账号不存在、登录态失效或与评论监控平台不匹配")
-            if (w.platform in {"xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"}
-                    and not (acc.storage_state or acc.creator_storage_state or acc.cookie)):
-                pname_w = {
-                    "xhs": "小红书", "rednote": "海外小红书",
-                    "instagram": "Instagram", "twitter": "Twitter",
-                    "facebook": "Facebook", "youtube": "YouTube",
-                }.get(w.platform, "TikTok")
-                raise HTTPException(400, f"所选 {pname_w} 账号缺少登录会话，请重新登录")
-            if (
-                new_mode == "public"
-                and str(acc.account_role or "hybrid").strip().lower() == "publish"
-            ):
-                raise HTTPException(
-                    400,
-                    "该账号角色设为「发布主号 (publish)」，禁止绑定公开作品评论轮询采集；请使用「创作中心模式」或改选「仅采集号 (crawler)」/「混合号 (hybrid)」",
-                )
-            w.account_id = body.account_id
+        current_ids = parse_account_ids(getattr(w, "account_ids", "[]"), w.account_id)
+        if body.account_ids is not None:
+            new_ids = parse_account_ids(body.account_ids)
+        elif body.account_id is not None:
+            new_ids = parse_account_ids([body.account_id] if body.account_id else [])
+        else:
+            new_ids = current_ids
+        if body.account_ids is not None or body.account_id is not None:
+            require_watch_login = w.platform in {"xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"}
+            pname_w = {
+                "xhs": "小红书", "rednote": "海外小红书",
+                "instagram": "Instagram", "twitter": "Twitter",
+                "facebook": "Facebook", "youtube": "YouTube",
+            }.get(w.platform, "TikTok")
+            if require_watch_login and not new_ids:
+                raise HTTPException(400, f"{pname_w} 评论监控必须至少选择一个登录有效的 {pname_w} 账号")
+            for aid in new_ids:
+                acc = s.get(DouyinAccount, aid)
+                if not acc or acc.platform != w.platform or acc.status != "active":
+                    raise HTTPException(400, "所选账号不存在、登录态失效或与评论监控平台不匹配")
+                if require_watch_login and not (acc.storage_state or acc.creator_storage_state or acc.cookie):
+                    raise HTTPException(400, f"所选 {pname_w} 账号缺少登录会话，请重新登录")
+                if (
+                    new_mode == "public"
+                    and str(acc.account_role or "hybrid").strip().lower() == "publish"
+                ):
+                    raise HTTPException(
+                        400,
+                        "所选账号中存在角色为「发布主号 (publish)」的账号，禁止绑定公开作品评论轮询采集；请使用「创作中心模式」或改选「仅采集号 (crawler)」/「混合号 (hybrid)」",
+                    )
+            w.account_ids = dump_account_ids(new_ids)
+            if not new_ids:
+                w.account_id = None
+                w.account_rr_index = 0
+            elif body.account_ids is None and body.account_id:
+                w.account_id = new_ids[0]
+                w.account_rr_index = 0
+            elif w.account_id not in new_ids:
+                w.account_id = new_ids[0]
+                w.account_rr_index = 0
+            else:
+                w.account_rr_index = int(getattr(w, "account_rr_index", 0) or 0) % len(new_ids)
         if new_mode == "creator":
             if w.platform != "douyin" or w.kind != "user":
                 raise HTTPException(400, "创作中心模式仅支持抖音账号类型评论监控")
-            acc = s.get(DouyinAccount, new_account_id) if new_account_id else None
-            if not acc or not acc.creator_storage_state:
+            if not new_ids:
                 raise HTTPException(400, "创作中心模式需要绑定已完成创作者登录的抖音账号")
+            for aid in new_ids:
+                acc = s.get(DouyinAccount, aid)
+                if not acc or not acc.creator_storage_state:
+                    raise HTTPException(400, "创作中心模式需要所有已选账号均已完成创作者登录")
         if body.mode is not None:
             w.mode = new_mode
         if body.alias is not None:

@@ -209,7 +209,9 @@ class MonitorTarget(SQLModel, table=True):
     recent_days: int = 0                    # 0=不限发布时间
     include_keywords: str = "[]"            # JSON 字符串数组，任一命中
     exclude_keywords: str = "[]"            # JSON 字符串数组，任一命中即排除
-    account_id: Optional[int] = None       # 用哪个登录账号的 Cookie 抓取
+    account_id: Optional[int] = None       # 主/当前轮询执行账号
+    account_ids: str = "[]"                # JSON 数组:多账号轮询池(为空时回退 [account_id])
+    account_rr_index: int = 0              # 多账号轮询游标
     last_scan_at: Optional[datetime] = None
     last_error: str = ""
     created_at: datetime = Field(default_factory=datetime.utcnow)
@@ -367,6 +369,8 @@ class CommentWatch(SQLModel, table=True):
     tags: str = ""                # JSON 字符串数组,用于多维筛选
     mode: str = "public"           # public(公开评论区) | creator(创作中心,仅抖音自有账号)
     account_id: Optional[int] = None
+    account_ids: str = "[]"                # JSON 数组:多账号轮询池(为空时回退 [account_id])
+    account_rr_index: int = 0              # 多账号轮询游标
     interval_seconds: int = 600
     recent_works: int = 0          # 账号型监控检查最近 N 个作品；0=全局默认
     recent_days: int = 0           # 账号型监控只检查最近 N 天；0=全局默认

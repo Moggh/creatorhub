@@ -12,6 +12,7 @@ from sqlmodel import select
 from app import runtime as app_runtime
 from app.db import get_session
 from app.engine.cadence import row_deadline
+from app.engine.monitor_helpers import dump_account_ids, parse_account_ids
 from app.models import ContentRecord, DouyinAccount, MonitorTarget
 from app.progress_hub import progress_hub
 from app.platforms.bilibili import resolve_bili_mid
@@ -38,6 +39,7 @@ class TargetIn(BaseModel):
     platform: str = "douyin"                # 平台标识
     target_kind: str = "creator"            # 仅支持 creator（创作者主页）
     account_id: int | None = None
+    account_ids: list[int] | None = None
     interval_seconds: int = 300
     initial_backfill_count: int | None = None
     download_dir: str = ""
@@ -75,6 +77,7 @@ class TargetUpdate(BaseModel):
     include_keywords: list[str] | None = None
     exclude_keywords: list[str] | None = None
     account_id: int | None = None
+    account_ids: list[int] | None = None
     alias: str | None = None
     group_name: str | None = None
     tags: list[str] | None = None
@@ -102,22 +105,78 @@ def _validate_monitor_strategy(*, max_scrolls: int | None,
 
 
 def _ensure_creator_monitor_available(session, *, platform: str, sec_uid: str,
-                                     account_id: int | None,
+                                     account_id: int | None = None,
+                                     account_ids: list[int] | None = None,
                                      exclude_id: int | None = None) -> None:
-    """主页监控按执行账号去重；暂停的任务仍占用该账号的目标。"""
+    """主页监控按执行账号去重；支持多账号轮询池重叠检测，暂停的任务仍占用对应账号的目标。"""
+    eff_ids = parse_account_ids(account_ids, account_id)
     query = select(MonitorTarget).where(
         MonitorTarget.platform == platform, MonitorTarget.sec_uid == sec_uid)
-    if account_id:
-        query = query.where(MonitorTarget.account_id == account_id)
-    else:
-        # 兼容历史数据中的 0：与 None 都表示匿名执行。
-        query = query.where(or_(MonitorTarget.account_id.is_(None),
-                                MonitorTarget.account_id == 0))
     if exclude_id is not None:
         query = query.where(MonitorTarget.id != exclude_id)
-    if session.exec(query).first():
-        detail = "该账号已存在此主页的监控" if account_id else "该主页的匿名监控已存在"
-        raise HTTPException(409, detail)
+    existing = session.exec(query).all()
+    for row in existing:
+        row_ids = parse_account_ids(getattr(row, "account_ids", "[]"), row.account_id)
+        if not eff_ids:
+            if not row_ids:
+                raise HTTPException(409, "该主页的匿名监控已存在")
+        elif set(row_ids) & set(eff_ids):
+            detail = "所选账号中已有此主页的监控" if len(eff_ids) > 1 else "该账号已存在此主页的监控"
+            raise HTTPException(409, detail)
+
+
+def _validate_monitor_accounts(session, *, platform: str, sec_uid: str,
+                               account_ids: list[int],
+                               allow_empty_for_optional: bool = True) -> None:
+    require_login = platform in {
+        "douyin", "xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"
+    }
+    platform_name = {
+        "douyin": "抖音",
+        "xhs": "小红书",
+        "rednote": "海外小红书",
+        "tiktok": "TikTok",
+        "instagram": "Instagram",
+        "twitter": "Twitter",
+        "facebook": "Facebook",
+        "youtube": "YouTube",
+    }.get(platform, platform)
+    if require_login and not account_ids:
+        raise HTTPException(400, f"{platform_name}主页作品监控必须至少选择一个已登录账号")
+    if not account_ids:
+        if not allow_empty_for_optional:
+            raise HTTPException(400, "请至少选择一个账号")
+        return
+    need_session = platform in {
+        "xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"
+    }
+    for aid in account_ids:
+        monitor_acc = session.get(DouyinAccount, aid)
+        if require_login:
+            if not monitor_acc or monitor_acc.platform != platform or monitor_acc.status != "active":
+                raise HTTPException(400, f"所选{platform_name}账号不存在或登录态已失效")
+            if need_session and not (
+                monitor_acc.storage_state
+                or monitor_acc.creator_storage_state
+                or monitor_acc.cookie
+            ):
+                raise HTTPException(400, f"所选 {platform_name} 账号缺少登录会话，请重新登录")
+        else:
+            if not monitor_acc or monitor_acc.platform != platform:
+                raise HTTPException(400, "所选账号不存在或与监控平台不匹配")
+        if (
+            monitor_acc is not None
+            and str(monitor_acc.account_role or "hybrid").strip().lower() == "publish"
+            and not (
+                (monitor_acc.sec_uid and monitor_acc.sec_uid == sec_uid)
+                or (monitor_acc.uid and monitor_acc.uid == sec_uid)
+                or (monitor_acc.douyin_id and monitor_acc.douyin_id == sec_uid)
+            )
+        ):
+            raise HTTPException(
+                400,
+                "所选账号中存在角色为「发布主号 (publish)」的账号，禁止绑定外部竞品主页监控以免高频巡检牵连主号；请改选「仅采集号 (crawler)」或「混合号 (hybrid)」",
+            )
 
 
 @router.post("/api/monitors")
@@ -133,7 +192,9 @@ async def add_monitor(body: TargetIn, request: Request = None):
     nickname = avatar = ""
     target_input = metadata_service._clean_platform_target_input(body.url_or_secuid, platform)
 
-    eff_proxy = metadata_service._resolve_ephemeral_proxy(platform, body.account_id)
+    eff_account_ids = parse_account_ids(body.account_ids, body.account_id)
+    primary_account_id = eff_account_ids[0] if eff_account_ids else None
+    eff_proxy = metadata_service._resolve_ephemeral_proxy(platform, primary_account_id)
     if platform == "xhs":
         ref = await metadata_service._call_resolver(
             xhs_resolve_user, target_input, app_runtime.cfg.engine.user_agent, proxy=eff_proxy
@@ -161,7 +222,7 @@ async def add_monitor(body: TargetIn, request: Request = None):
         avatar = channels_res.avatar
     elif platform == "tiktok":
         target_input, video_ref, profile_id = await metadata_service._resolve_tiktok_target(
-            target_input, proxy=eff_proxy, account_id=body.account_id
+            target_input, proxy=eff_proxy, account_id=primary_account_id
         )
         sec_uid = profile_id or (video_ref.author_unique_id if video_ref else "")
         if not sec_uid:
@@ -242,50 +303,12 @@ async def add_monitor(body: TargetIn, request: Request = None):
             raise HTTPException(400, f"下载目录不可用: {e}")
     with get_session() as s:
         def create():
-            if platform in {"douyin", "xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"}:
-                platform_name = {
-                    "douyin": "抖音",
-                    "xhs": "小红书",
-                    "rednote": "海外小红书",
-                    "tiktok": "TikTok",
-                    "instagram": "Instagram",
-                    "twitter": "Twitter",
-                    "facebook": "Facebook",
-                    "youtube": "YouTube",
-                }.get(platform, platform)
-                if not body.account_id:
-                    raise HTTPException(
-                        400, f"{platform_name}主页作品监控必须选择已登录账号")
-                monitor_acc = s.get(DouyinAccount, body.account_id)
-                if (not monitor_acc or monitor_acc.platform != platform
-                        or monitor_acc.status != "active"):
-                    raise HTTPException(400, f"所选{platform_name}账号不存在或登录态已失效")
-                if (platform in {"xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"}
-                        and not (monitor_acc.storage_state
-                                 or monitor_acc.creator_storage_state
-                                 or monitor_acc.cookie)):
-                    raise HTTPException(400, f"所选 {platform_name} 账号缺少登录会话，请重新登录")
-            elif body.account_id:
-                monitor_acc = s.get(DouyinAccount, body.account_id)
-                if not monitor_acc or monitor_acc.platform != platform:
-                    raise HTTPException(400, "所选账号不存在或与监控平台不匹配")
-            else:
-                monitor_acc = None
-            if (
-                monitor_acc is not None
-                and str(monitor_acc.account_role or "hybrid").strip().lower() == "publish"
-                and not (
-                    (monitor_acc.sec_uid and monitor_acc.sec_uid == sec_uid)
-                    or (monitor_acc.uid and monitor_acc.uid == sec_uid)
-                    or (monitor_acc.douyin_id and monitor_acc.douyin_id == sec_uid)
-                )
-            ):
-                raise HTTPException(
-                    400,
-                    "该账号角色设为「发布主号 (publish)」，禁止绑定外部竞品主页监控以免高频巡检牵连主号；请改选「仅采集号 (crawler)」或「混合号 (hybrid)」",
-                )
+            _validate_monitor_accounts(
+                s, platform=platform, sec_uid=sec_uid, account_ids=eff_account_ids
+            )
             _ensure_creator_monitor_available(
-                s, platform=platform, sec_uid=sec_uid, account_id=body.account_id)
+                s, platform=platform, sec_uid=sec_uid,
+                account_id=primary_account_id, account_ids=eff_account_ids)
             q = body.video_quality.strip()
             if q and q not in metadata_service.QUALITY_CHOICES:
                 raise HTTPException(400, f"画质取值无效: {q}")
@@ -301,7 +324,8 @@ async def add_monitor(body: TargetIn, request: Request = None):
                               alias=metadata_service._meta_text(body.alias, 60),
                               group_name=metadata_service._meta_text(body.group_name, 40),
                               tags=metadata_service._dump_meta_tags(metadata_service._meta_tags(body.tags)),
-                              account_id=body.account_id or None,
+                              account_id=primary_account_id,
+                              account_ids=dump_account_ids(eff_account_ids),
                               interval_seconds=body.interval_seconds, download_dir=dl,
                               initial_backfill_count=backfill_count, video_quality=q,
                               download_enabled=body.download_enabled,
@@ -395,34 +419,31 @@ async def update_monitor(tid: int, body: TargetUpdate):
             t.include_keywords = metadata_service._dump_meta_tags(metadata_service._meta_tags(body.include_keywords))
         if body.exclude_keywords is not None:
             t.exclude_keywords = metadata_service._dump_meta_tags(metadata_service._meta_tags(body.exclude_keywords))
-        if body.account_id is not None:
-            acc = s.get(DouyinAccount, body.account_id)
-            if not acc or acc.platform != t.platform or acc.status != "active":
-                raise HTTPException(400, "账号不存在、登录态失效或与监控平台不匹配")
-            if (t.platform in {"xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"}
-                    and not (acc.storage_state or acc.creator_storage_state or acc.cookie)):
-                pname_t = {
-                    "xhs": "小红书", "rednote": "海外小红书",
-                    "instagram": "Instagram", "twitter": "Twitter",
-                    "facebook": "Facebook", "youtube": "YouTube",
-                }.get(t.platform, "TikTok")
-                raise HTTPException(400, f"所选 {pname_t} 账号缺少登录会话，请重新登录")
-            if (
-                str(acc.account_role or "hybrid").strip().lower() == "publish"
-                and not (
-                    (acc.sec_uid and acc.sec_uid == t.sec_uid)
-                    or (acc.uid and acc.uid == t.sec_uid)
-                    or (acc.douyin_id and acc.douyin_id == t.sec_uid)
-                )
-            ):
-                raise HTTPException(
-                    400,
-                    "该账号角色设为「发布主号 (publish)」，禁止绑定外部竞品主页监控以免高频巡检牵连主号；请改选「仅采集号 (crawler)」或「混合号 (hybrid)」",
-                )
+        if body.account_ids is not None or body.account_id is not None:
+            new_ids = (
+                parse_account_ids(body.account_ids)
+                if body.account_ids is not None
+                else parse_account_ids([body.account_id] if body.account_id else [])
+            )
+            _validate_monitor_accounts(
+                s, platform=t.platform, sec_uid=t.sec_uid, account_ids=new_ids
+            )
             _ensure_creator_monitor_available(
                 s, platform=t.platform, sec_uid=t.sec_uid,
-                account_id=body.account_id, exclude_id=t.id)
-            t.account_id = body.account_id
+                account_id=new_ids[0] if new_ids else None,
+                account_ids=new_ids, exclude_id=t.id)
+            t.account_ids = dump_account_ids(new_ids)
+            if not new_ids:
+                t.account_id = None
+                t.account_rr_index = 0
+            elif body.account_ids is None and body.account_id:
+                t.account_id = new_ids[0]
+                t.account_rr_index = 0
+            elif t.account_id not in new_ids:
+                t.account_id = new_ids[0]
+                t.account_rr_index = 0
+            else:
+                t.account_rr_index = int(getattr(t, "account_rr_index", 0) or 0) % len(new_ids)
         if body.alias is not None:
             t.alias = metadata_service._meta_text(body.alias, 60)
         if body.group_name is not None:
@@ -684,6 +705,7 @@ def _target_dict(t: MonitorTarget) -> dict:
         "include_keywords": metadata_service._load_meta_tags(t.include_keywords),
         "exclude_keywords": metadata_service._load_meta_tags(t.exclude_keywords),
         "account_id": t.account_id,
+        "account_ids": parse_account_ids(getattr(t, "account_ids", "[]"), t.account_id),
         "last_scan_at": t.last_scan_at.isoformat() if t.last_scan_at else None,
         "next_auto_run_at": utc_iso(row_deadline(t, app_runtime.cfg, kind="monitor")),
         "last_error": t.last_error,

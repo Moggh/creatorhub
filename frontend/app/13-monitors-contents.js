@@ -7,11 +7,12 @@ async function addMonitor() {
   if (normalizedTarget === null) return;
   const url_or_secuid = $("t-url").value.trim();
   if (!url_or_secuid) { toast("请输入创作者主页链接 / 短链 / ID", "err"); return; }
-  if (MONITOR_ACCOUNT_REQUIRED.includes(PLATFORM) && !$("t-acc").value) {
+  const selectedAccIds = PLATFORM === "shipinhao" ? [] : getSelectedAccountPool("t-acc-pool", "t-acc");
+  if (MONITOR_ACCOUNT_REQUIRED.includes(PLATFORM) && !selectedAccIds.length) {
     const platformName = PF_NAME[PLATFORM] || "当前平台";
     const available = ACCOUNTS.filter(a => a.status === "active" && (a.has_storage || a.has_creator));
     if (!available.length) { toast(`请先在「账号矩阵」里完成${platformName}登录`, "err"); switchTab("accounts"); return; }
-    toast(`${platformName}主页作品监控必须选择一个已登录账号`, "err"); return;
+    toast(`${platformName}主页作品监控必须至少选择一个已登录账号`, "err"); return;
   }
   const downloadMode = $("t-download").value;
   $("add-msg").textContent = "解析中…";
@@ -21,7 +22,8 @@ async function addMonitor() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url_or_secuid, platform: PLATFORM, target_kind: "creator",
-          account_id: PLATFORM === "shipinhao" ? null : ($("t-acc").value ? +$("t-acc").value : null),
+          account_id: selectedAccIds[0] ?? null,
+          account_ids: selectedAccIds,
           interval_seconds: monitorIntervalSeconds("t-interval"),
           initial_backfill_count: !["xhs", "rednote"].includes(PLATFORM)
             ? ($("t-backfill").value === "" ? null : +$("t-backfill").value) : 0,
@@ -182,6 +184,11 @@ async function editMonitor(id) {
     _uiResolve = res; _uiCancelVal = null;
     _uiGetVal = () => {
       const downloadMode = $("em-download").value;
+      const poolWrap = $("em-acc-pool-wrap");
+      const poolVisible = !!(poolWrap && !poolWrap.hidden);
+      const selectedIds = item.platform === "shipinhao"
+        ? []
+        : getSelectedAccountPool("em-acc-pool", "em-account");
       const result = {
         alias: $("em-alias").value.trim(),
         group_name: getMetaValue("em-group").trim(),
@@ -189,7 +196,7 @@ async function editMonitor(id) {
         interval_seconds: monitorIntervalSeconds("em-interval"),
         account_id: item.platform === "shipinhao"
           ? null
-          : ($("em-account") && $("em-account").value ? +$("em-account").value : null),
+          : (selectedIds[0] ?? null),
         download_dir: downloadMode === "none" ? "" : $("em-dir").value.trim(),
         video_quality: $("em-quality") ? $("em-quality").value : "",
         download_enabled: downloadMode !== "none",
@@ -204,6 +211,11 @@ async function editMonitor(id) {
         include_keywords: parseDanmakuKeywords($("em-include-keywords").value),
         exclude_keywords: parseDanmakuKeywords($("em-exclude-keywords").value),
       };
+      if (item.platform !== "shipinhao") {
+        if (poolVisible || selectedIds.length) {
+          result.account_ids = selectedIds;
+        }
+      }
       if ($("em-backfill")) result.initial_backfill_count = +$("em-backfill").value;
       return result;
     };
@@ -226,6 +238,17 @@ async function editMonitor(id) {
             ? ""
             : `<div><label class="field" for="em-account">抓取账号</label><select id="em-account">${accountOptions}</select></div>`}
         </div>
+        ${item.platform === "shipinhao" ? "" : `<div id="em-acc-pool-wrap" class="acc-pool-wrap" hidden>
+          <div class="acc-pool-head">
+            <label class="field" style="margin:0">多账号轮询池 <span class="field-scope">勾选 2 个及以上自动轮换抓取</span></label>
+            <div class="acc-pool-actions">
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('em-acc-pool','em-account',true)">全选轮询</button>
+              <button type="button" class="ghost sm" onclick="toggleAccountPoolAll('em-acc-pool','em-account',false)">仅用单号</button>
+            </div>
+          </div>
+          <div id="em-acc-pool" class="acc-pool-list"></div>
+          <div class="field-help" style="margin:0">每次扫描按顺序轮换已勾选账号，自动跳过登录失效、风控冷却或正忙的账号。</div>
+        </div>`}
         ${(!["xhs", "rednote"].includes(item.platform) && (!item.last_scan_at || !(item.content_count > 0))) ? `<div><label class="field" for="em-backfill">首次历史回填</label>
           <select id="em-backfill">${backfillOptions}</select></div>` : ""}
         <div class="form-grid cols-4">
@@ -261,6 +284,9 @@ async function editMonitor(id) {
     setMetaValue("em-group", item.group_name || ""); setMetaValue("em-tags", itemTags(item).join(","));
     setupMonitorInterval("em-interval", item.interval_seconds || 300);
     if ($("em-account")) $("em-account").value = item.account_id ? String(item.account_id) : "";
+    if (item.platform !== "shipinhao") {
+      renderAccountPoolPicker("em-acc-pool", "em-acc-pool-wrap", "em-account", accounts, accountPoolIds(item), { preferCrawler: true });
+    }
     if ($("em-backfill")) $("em-backfill").value = String(item.initial_backfill_count ?? 0);
     if ($("em-quality")) $("em-quality").value = item.video_quality || "";
     $("em-download").value = item.download_enabled === false ? "none" : (item.media_filter || "all");
@@ -389,15 +415,8 @@ function monRow(t) {
   const label = isLegacyKeyword
     ? `<span class="ic-text">${ic("i-hash")}${esc(t.keyword)}</span> <span class="pill q bare" title="关键词监控已下线，仅保留历史记录查看与删除；按词搜索请使用关键词采集">历史关键词(已下线)</span>`
     : esc(t.nickname || (t.sec_uid || "").slice(0, 12));
-  const acc = ACCOUNTS.find(a => a.id === t.account_id);
   const accRequired = MONITOR_ACCOUNT_REQUIRED.includes(t.platform);
-  const accTag = t.platform === "shipinhao"
-    ? `<div class="mut" style="font-size:11px;margin-top:2px">${acc ? `通道：本机微信客户端（附账号:${esc(acc.nickname)}）` : "通道：本机微信客户端"}</div>`
-    : acc
-    ? `<div class="mut" style="font-size:11px;margin-top:2px">账号:${esc(acc.nickname)}</div>`
-    : accRequired
-    ? `<div class="ic-text" style="font-size:11px;margin-top:2px;color:var(--danger)">${ic("i-info")}未绑定账号</div>`
-    : `<div class="mut" style="font-size:11px;margin-top:2px">匿名抓取（未绑号）</div>`;
+  const accTag = formatAccountPoolTag(t, { required: accRequired, shipinhao: t.platform === "shipinhao" });
   const downloadLabel = t.download_enabled === false ? "仅记录"
     : ({ all: "全部下载", video: "仅视频", images: "仅图集" }[t.media_filter] || "全部下载");
   const showQualityPill = QUALITY_PLATFORMS.includes(t.platform) && t.download_enabled !== false && t.media_filter !== "images";

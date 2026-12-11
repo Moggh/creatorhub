@@ -11,7 +11,7 @@ from app.browser import fetch_channels_works, fetch_ks_videos, fetch_videos
 from app.browser.tiktok_fetcher import fetch_tiktok_profile_works
 from app.db import get_session
 from app.engine.cadence import periodic_deadline, row_deadline
-from app.engine.monitor_helpers import _douyin_scan_since, _monitor_content_matches, _monitor_fetch_item_cap, _monitor_strategy, _round_robin_by_account, _select_channels_awemes, _select_douyin_awemes, _select_ks_awemes, _select_tiktok_awemes, _should_download_monitor_aweme, _tiktok_download_session, _utc_ts, log
+from app.engine.monitor_helpers import _douyin_scan_since, _monitor_content_matches, _monitor_fetch_item_cap, _monitor_strategy, _round_robin_by_account, _select_channels_awemes, _select_douyin_awemes, _select_ks_awemes, _select_tiktok_awemes, _should_download_monitor_aweme, _tiktok_download_session, _utc_ts, log, parse_account_ids
 from app.models import ContentRecord, DouyinAccount, MonitorTarget
 from app.platforms.channels import ChannelsProtocolClient, parse_self_user as parse_channels_self_user
 from app.platforms.douyin import DouyinClient, cookie_from_state as dy_cookie_from_state
@@ -41,10 +41,95 @@ class TargetScanMixin:
         deadline = row_deadline(row, self.cfg, kind=kind)
         return row.enabled and (deadline is None or datetime.utcnow() >= deadline)
 
+    async def _select_rotation_account(
+        self,
+        model_cls,
+        row_id: int,
+        *,
+        op_kind: OperationKind,
+        check_busy: bool = False,
+    ) -> int | None:
+        """按轮询顺序从多账号绑定池挑选本轮执行账号，自动跳过失效、代理异常、风控冷却或正忙的账号。"""
+        from app.services.login_sessions import has_active_open_browser
+
+        with get_session() as s:
+            row = s.get(model_cls, row_id)
+            if not row:
+                return None
+            candidates = parse_account_ids(
+                getattr(row, "account_ids", "[]"), row.account_id
+            )
+            if not candidates:
+                return None
+            if len(candidates) == 1:
+                chosen = candidates[0]
+                if row.account_id != chosen:
+                    row.account_id = chosen
+                    s.add(row)
+                    s.commit()
+                return chosen
+            platform = str(row.platform or "")
+            mode = str(getattr(row, "mode", "public") or "public")
+            start_idx = int(getattr(row, "account_rr_index", 0) or 0) % len(candidates)
+            acc_map: dict[int, DouyinAccount] = {}
+            for aid in candidates:
+                acc = s.get(DouyinAccount, aid)
+                if acc is not None:
+                    acc_map[aid] = acc
+
+        need_session = platform in {
+            "xhs", "rednote", "tiktok", "instagram", "twitter", "facebook", "youtube"
+        }
+        chosen_idx: int | None = None
+        fallback_busy_idx: int | None = None
+        for offset in range(len(candidates)):
+            idx = (start_idx + offset) % len(candidates)
+            aid = candidates[idx]
+            acc = acc_map.get(aid)
+            if not acc or acc.platform != platform or acc.status != "active":
+                continue
+            if mode == "creator" and not acc.creator_storage_state:
+                continue
+            if need_session and not (
+                acc.storage_state or acc.creator_storage_state or acc.cookie
+            ):
+                continue
+            if self._proxy_bad(acc):
+                continue
+            if not self.risk.preflight(aid, op_kind).allowed:
+                continue
+            if check_busy and (
+                await has_active_open_browser(aid)
+                or self.browser.lock_for(f"acc:{aid}").locked()
+            ):
+                if fallback_busy_idx is None:
+                    fallback_busy_idx = idx
+                continue
+            chosen_idx = idx
+            break
+
+        if chosen_idx is None:
+            chosen_idx = fallback_busy_idx if fallback_busy_idx is not None else start_idx
+        chosen_id = candidates[chosen_idx]
+        next_idx = (chosen_idx + 1) % len(candidates)
+        with get_session() as s:
+            row = s.get(model_cls, row_id)
+            if row:
+                row.account_id = chosen_id
+                row.account_rr_index = next_idx
+                s.add(row)
+                s.commit()
+        log.info(
+            "rotation pick %s#%s: account=%s (pool=%s, next_idx=%s)",
+            model_cls.__name__, row_id, chosen_id, candidates, next_idx,
+        )
+        return chosen_id
+
     async def _scan_once(self):
         from app.services.login_sessions import has_active_open_browser
 
         due: list[tuple[int, int | None]] = []
+        pool_map: dict[int, list[int]] = {}
         with get_session() as s:
             targets = s.exec(
                 select(MonitorTarget).where(
@@ -54,13 +139,29 @@ class TargetScanMixin:
             ).all()
             for t in targets:
                 if self._periodic_due(t, "monitor"):
-                    due.append((t.id, t.account_id))
+                    aids = parse_account_ids(getattr(t, "account_ids", "[]"), t.account_id)
+                    next_aid = (
+                        aids[int(getattr(t, "account_rr_index", 0) or 0) % len(aids)]
+                        if aids else t.account_id
+                    )
+                    due.append((t.id, next_aid))
+                    pool_map[t.id] = aids
         if due:
             ordered = _round_robin_by_account(due)
             runnable: list[int] = []
             for tid, aid in ordered:
-                if aid and (await has_active_open_browser(aid) or self.browser.lock_for(f"acc:{aid}").locked()):
-                    continue
+                aids = pool_map.get(tid) or ([aid] if aid else [])
+                if aids:
+                    all_busy = True
+                    for candidate_aid in aids:
+                        if not (
+                            await has_active_open_browser(candidate_aid)
+                            or self.browser.lock_for(f"acc:{candidate_aid}").locked()
+                        ):
+                            all_busy = False
+                            break
+                    if all_busy:
+                        continue
                 runnable.append(tid)
             if runnable:
                 await asyncio.gather(*(self.scan_target(tid) for tid in runnable))
@@ -70,9 +171,12 @@ class TargetScanMixin:
             return {"ok": True, "new": 0, "skipped": "正在抓取中"}
         self._inflight.add(target_id)
         try:
-            with get_session() as s:
-                t = s.get(MonitorTarget, target_id)
-                account_id = t.account_id if t else None
+            account_id = await self._select_rotation_account(
+                MonitorTarget,
+                target_id,
+                op_kind=OperationKind.READ_LIGHT,
+                check_busy=True,
+            )
             decision = self.risk.preflight(account_id, OperationKind.READ_LIGHT)
             if not decision.allowed:
                 return {

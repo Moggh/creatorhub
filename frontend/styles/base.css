@@ -11655,3 +11655,65 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 多账号轮询选择器 */
+.acc-pool-wrap {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.acc-pool-wrap[hidden] {
+  display: none !important;
+}
+.acc-pool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.acc-pool-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.acc-pool-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.acc-pool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.acc-pool-chip:hover {
+  border-color: var(--acc-ring);
+}
+.acc-pool-chip.is-checked {
+  background: var(--acc-soft);
+  border-color: var(--acc-ring);
+  color: var(--acc);
+  font-weight: 600;
+}
+.acc-pool-chip input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--acc);
+  cursor: pointer;
+}

@@ -10,7 +10,7 @@ from sqlmodel import select
 
 from app.browser import fetch_rednote_note_detail, fetch_rednote_notes, fetch_xhs_note_detail, fetch_xhs_notes
 from app.db import get_session
-from app.engine.monitor_helpers import _loads, _monitor_content_matches, _monitor_strategy, _should_download_monitor_aweme, log
+from app.engine.monitor_helpers import _loads, _monitor_content_matches, _monitor_strategy, _should_download_monitor_aweme, _utc_ts, log
 from app.models import ContentRecord, DouyinAccount, MonitorTarget
 from app.platforms.douyin.extract import Aweme
 from app.platforms.rednote import RednoteApiError, parse_rednote_brief, parse_rednote_detail, parse_rednote_self_user, cookie_str_from_state as rednote_cookie_str_from_state
@@ -19,6 +19,24 @@ from app.progress_hub import progress_hub
 from app.risk import RiskCategory, classify_platform_error
 from app.services import thumb_cache
 from app.settings import get_setting
+
+
+def _note_publish_ts(brief: dict | None, raw_id: str = "") -> int:
+    """Return note publish unix timestamp from brief create_time or 24-hex ObjectId prefix."""
+    ct = int((brief or {}).get("create_time") or 0)
+    if ct > 10_000_000_000:
+        ct //= 1000
+    if ct > 0:
+        return ct
+    nid = str((brief or {}).get("note_id") or raw_id or "").strip()
+    if len(nid) == 24:
+        try:
+            ts = int(nid[:8], 16)
+            if 1_400_000_000 <= ts <= 2_500_000_000:
+                return ts
+        except ValueError:
+            pass
+    return 0
 
 
 class NoteTargetScanMixin:
@@ -67,10 +85,18 @@ class NoteTargetScanMixin:
                 target, default_scrolls=6, default_items=12)
             configured_max_items = max(
                 0, int(target.max_items_per_scan or 0))
+            backfill_count = int(target.initial_backfill_count or 0)
+            monitor_since = _utc_ts(target.created_at)
+
+        should_backfill = first_scan and backfill_count != 0
+        # 仅监控订阅之后发布的新笔记（留 60s 时钟偏差余量）；避免把历史旧帖按每轮限额分批误判为新作品推送
+        scan_since = 0 if should_backfill else max(0, monitor_since - 60)
 
         detail_budget = int(strategy["max_items"] or 0)
         if detail_budget > 4 and not configured_max_items:
             detail_budget = random.randint(4, min(8, detail_budget))
+        if should_backfill and backfill_count > 0:
+            detail_budget = min(detail_budget, backfill_count) if detail_budget else backfill_count
 
         # 小红书签名直连需要登录态里的 a1 / web_session 等 Cookie
         cookie_str = cookie_str_from_state(state)
@@ -134,6 +160,7 @@ class NoteTargetScanMixin:
                     if not batch:
                         break
                     page_ids: list[str] = []
+                    page_has_after_since = False
                     for raw_item in batch:
                         nid = str(
                             (raw_item.get("note_id") or raw_item.get("id") or "")
@@ -144,8 +171,11 @@ class NoteTargetScanMixin:
                         seen_list_ids.add(nid)
                         page_ids.append(nid)
                         briefs_raw.append(raw_item)
-                        if nid not in known:
-                            unseen_list_count += 1
+                        item_ts = _note_publish_ts(parse_note_brief(raw_item) if isinstance(raw_item, dict) else None, nid)
+                        if not scan_since or not item_ts or item_ts >= scan_since:
+                            page_has_after_since = True
+                            if nid not in known:
+                                unseen_list_count += 1
                     has_more = bool(d.get("has_more"))
                     next_cursor = str(d.get("cursor") or "")
                     if (
@@ -153,6 +183,7 @@ class NoteTargetScanMixin:
                         or not next_cursor
                         or next_cursor == cursor
                         or not page_ids
+                        or (scan_since and not page_has_after_since)
                         or (known and all(nid in known for nid in page_ids))
                         or (unseen_target and unseen_list_count >= unseen_target)
                     ):
@@ -191,7 +222,9 @@ class NoteTargetScanMixin:
         next_long_pause = random.randint(3, 5)
         unknown_brief_total = sum(
             1 for raw_b in briefs_raw
-            if (pb := parse_note_brief(raw_b)) and pb["note_id"] not in known
+            if (pb := parse_note_brief(raw_b))
+            and pb["note_id"] not in known
+            and (not scan_since or not (nts := _note_publish_ts(pb)) or nts >= scan_since)
         )
         detail_total = min(detail_budget, unknown_brief_total) if detail_budget else unknown_brief_total
         for raw in briefs_raw:
@@ -207,6 +240,9 @@ class NoteTargetScanMixin:
                 source = brief.get("xsec_source") or default_note_source
                 if previous and token and (token, source) != previous[1:]:
                     access_updates[previous[0]] = (token, source)
+                continue
+            note_ts = _note_publish_ts(brief)
+            if scan_since and note_ts and note_ts < scan_since:
                 continue
             seen.add(brief["note_id"])
             if detail_budget and detail_attempts >= detail_budget:
@@ -271,6 +307,8 @@ class NoteTargetScanMixin:
                 aw.cover = brief.get("cover", "")
             else:
                 consecutive_detail_failures = 0
+            if scan_since and aw.create_time and aw.create_time < scan_since:
+                continue
             if aw.medias and not _monitor_content_matches(aw, strategy):
                 filtered_count += 1
                 continue
@@ -386,7 +424,10 @@ class NoteTargetScanMixin:
         if target_avatar:
             thumb_cache.schedule_thumb_prewarm([target_avatar], platform="xhs", proxy=proxy)
 
-        captured = [aw for _, aw, _ in new_records]
+        captured = [
+            aw for _, aw, _ in new_records
+            if not scan_since or not aw.create_time or aw.create_time >= scan_since
+        ]
         if captured and not first_scan:
             await self._notify_new(target_name, captured)
 
@@ -450,10 +491,17 @@ class NoteTargetScanMixin:
             strategy = _monitor_strategy(
                 target, default_scrolls=6, default_items=12)
             configured_max_items = max(0, int(target.max_items_per_scan or 0))
+            backfill_count = int(target.initial_backfill_count or 0)
+            monitor_since = _utc_ts(target.created_at)
+
+        should_backfill = first_scan and backfill_count != 0
+        scan_since = 0 if should_backfill else max(0, monitor_since - 60)
 
         detail_budget = int(strategy["max_items"] or 0)
         if detail_budget > 4 and not configured_max_items:
             detail_budget = random.randint(4, min(8, detail_budget))
+        if should_backfill and backfill_count > 0:
+            detail_budget = min(detail_budget, backfill_count) if detail_budget else backfill_count
 
         rmode = self._rednote_read_mode()
         cookie_str = rednote_cookie_str_from_state(state)
@@ -511,6 +559,7 @@ class NoteTargetScanMixin:
                         if not batch:
                             break
                         page_ids: list[str] = []
+                        page_has_after_since = False
                         for raw_item in batch:
                             nid = str(
                                 (raw_item.get("note_id") or raw_item.get("id") or "")
@@ -521,8 +570,11 @@ class NoteTargetScanMixin:
                             seen_list_ids.add(nid)
                             page_ids.append(nid)
                             briefs_raw.append(raw_item)
-                            if nid not in known:
-                                unseen_list_count += 1
+                            item_ts = _note_publish_ts(parse_rednote_brief(raw_item) if isinstance(raw_item, dict) else None, nid)
+                            if not scan_since or not item_ts or item_ts >= scan_since:
+                                page_has_after_since = True
+                                if nid not in known:
+                                    unseen_list_count += 1
                         has_more = bool(d.get("has_more"))
                         next_cursor = str(d.get("cursor") or "")
                         if (
@@ -530,6 +582,7 @@ class NoteTargetScanMixin:
                             or not next_cursor
                             or next_cursor == cursor
                             or not page_ids
+                            or (scan_since and not page_has_after_since)
                             or (known and all(nid in known for nid in page_ids))
                             or (unseen_target and unseen_list_count >= unseen_target)
                         ):
@@ -582,7 +635,9 @@ class NoteTargetScanMixin:
         next_long_pause = random.randint(3, 5)
         unknown_brief_total = sum(
             1 for raw_b in briefs_raw
-            if (pb := parse_rednote_brief(raw_b)) and pb["note_id"] not in known
+            if (pb := parse_rednote_brief(raw_b))
+            and pb["note_id"] not in known
+            and (not scan_since or not (nts := _note_publish_ts(pb)) or nts >= scan_since)
         )
         detail_total = min(detail_budget, unknown_brief_total) if detail_budget else unknown_brief_total
         for raw in briefs_raw:
@@ -598,6 +653,9 @@ class NoteTargetScanMixin:
                 source = brief.get("xsec_source") or default_note_source
                 if previous and token and (token, source) != previous[1:]:
                     access_updates[previous[0]] = (token, source)
+                continue
+            note_ts = _note_publish_ts(brief)
+            if scan_since and note_ts and note_ts < scan_since:
                 continue
             seen.add(brief["note_id"])
             if detail_budget and detail_attempts >= detail_budget:
@@ -667,6 +725,8 @@ class NoteTargetScanMixin:
                 aw.cover = brief.get("cover", "")
             else:
                 consecutive_detail_failures = 0
+            if scan_since and aw.create_time and aw.create_time < scan_since:
+                continue
             if aw.medias and not _monitor_content_matches(aw, strategy):
                 filtered_count += 1
                 continue
@@ -769,7 +829,10 @@ class NoteTargetScanMixin:
         if target_avatar:
             thumb_cache.schedule_thumb_prewarm([target_avatar], platform="rednote", proxy=proxy)
 
-        captured = [aw for _, aw, _ in new_records]
+        captured = [
+            aw for _, aw, _ in new_records
+            if not scan_since or not aw.create_time or aw.create_time >= scan_since
+        ]
         if captured and not first_scan:
             await self._notify_new(target_name, captured)
 
