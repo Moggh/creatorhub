@@ -179,6 +179,29 @@ def profile_is_locked(profile_dir: str | os.PathLike[str] | Path) -> bool:
     return False
 
 
+def cleanup_stale_profile_locks(profile_dir: str | os.PathLike[str] | Path) -> list[str]:
+    """Remove stale POSIX Chromium Singleton* lock artifacts when no live process owns the profile.
+
+    In Docker/container environments where the container hostname changes across recreates,
+    a leftover ``SingletonLock -> <old-host>-<pid>`` causes Chromium to abort with
+    ``The profile appears to be in use by another Chromium process on another computer``
+    even when no browser process is running.
+    """
+    if os.name == "nt":
+        return []
+    root = Path(profile_dir)
+    if not root.is_dir() or profile_is_locked(root):
+        return []
+    removed: list[str] = []
+    for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        path = root / name
+        if os.path.lexists(path):
+            with suppress(OSError):
+                path.unlink()
+                removed.append(name)
+    return removed
+
+
 class CdpLaunchError(RuntimeError):
     """Stable Chrome or its CDP endpoint could not be initialized."""
 
@@ -582,6 +605,7 @@ class XhsCdpBackend:
         if profile_is_locked(profile_dir):
             raise CdpProfileConflictError(
                 f"Chrome profile is already in use: {profile_dir}")
+        cleanup_stale_profile_locks(profile_dir)
         relay: HttpProxyAuthRelay | Socks5AuthRelay | None = None
         process = None
         browser = None

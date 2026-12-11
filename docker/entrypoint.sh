@@ -24,6 +24,13 @@ fi
 DISPLAY_NUM="${DISPLAY#:}"
 rm -f "/tmp/.X${DISPLAY_NUM}-lock" "/tmp/.X11-unix/X${DISPLAY_NUM}"
 
+# Clean up stale Chromium profile locks left over from previous container runs/hostnames
+if [ -d /app/data/profiles ]; then
+    find /app/data/profiles -maxdepth 3 \
+        \( -name "SingletonLock" -o -name "SingletonSocket" -o -name "SingletonCookie" -o -name ".creatorhub-cdp-owner.json" \) \
+        -delete 2>/dev/null || true
+fi
+
 PIDS=()
 
 cleanup() {

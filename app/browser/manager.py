@@ -46,6 +46,7 @@ from .identity import (
 )
 from .cdp import (CdpLaunchError, CdpProfileConflictError, CdpProxyError,
                   CdpProxyAuthController, XhsCdpBackend,
+                  cleanup_stale_profile_locks,
                   container_chrome_args as _container_chrome_args,
                   profile_is_locked, sync_profile_webrtc_preferences)
 from .proxy import (HttpProxyAuthRelay, ProxyConfigError, ProxyPlan,
@@ -1609,6 +1610,7 @@ class BrowserManager:
             kwargs["chromium_sandbox"] = False
         if ignore_default_args:
             kwargs["ignore_default_args"] = ignore_default_args
+        cleanup_stale_profile_locks(pdir)
         ctx = None
         launch_exc: Exception | None = None
         try:

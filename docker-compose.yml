@@ -4,6 +4,7 @@ services:
     # 本地自行构建时可取消下行注释：
     # build: .
     container_name: creatorhub
+    hostname: creatorhub
     restart: unless-stopped
     shm_size: "2gb"
     ports:
