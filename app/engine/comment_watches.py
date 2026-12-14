@@ -626,14 +626,15 @@ class CommentWatchMixin:
         if err:
             log.info("评论监控(账号)%s: %s", sec_uid, err)
         cutoff = int(time.time()) - settings["recent_days"] * 86400
-        works = []
+        works_with_ts = []
         for it in items:
             aid = str(it.get("aweme_id") or "")
             ct = int(it.get("create_time") or 0)
             if aid and (not cutoff or not ct or ct >= cutoff):
-                works.append((aid, (it.get("desc") or "")))
+                works_with_ts.append((ct, aid, (it.get("desc") or "")))
+        works_with_ts.sort(key=lambda x: x[0], reverse=True)
+        works = [(aid, desc) for _ct, aid, desc in works_with_ts[:settings["recent_works"]]]
         from app.pacing import PagePacer
-        works = works[:settings["recent_works"]]
         total = 0
         pacer = PagePacer(0.85)
         for aid, desc in works:

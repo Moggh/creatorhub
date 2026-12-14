@@ -141,7 +141,7 @@ async function editMonitor(id) {
   const accountOptions = accOptions(accounts, item.account_id ? "保持当前绑定" : "不指定账号", { preferCrawler: true });
   const intervalOptions = monitorIntervalOptions(item.interval_seconds || 300);
   const backfillOptions = numericSelectOptions(item.initial_backfill_count ?? 0, [
-    [0, "不回填历史"], [5, "最近 5 条"], [20, "最近 20 条"], [-1, "尽可能全量"],
+    [0, "不回填历史"], [1, "最近 1 条"], [5, "最近 5 条"], [20, "最近 20 条"], [-1, "尽可能全量"],
   ], " 条");
   const depthOptions = numericSelectOptions(item.max_scrolls ?? 0, [
     [0, "平台默认"], [3, "3 次下滑"], [6, "6 次下滑"],
@@ -149,7 +149,7 @@ async function editMonitor(id) {
     [50, "50 次下滑"], [100, "100 次下滑"],
   ]);
   const itemLimitOptions = numericSelectOptions(item.max_items_per_scan ?? 0, [
-    [0, "平台默认"], [5, "5 条"], [12, "12 条"], [20, "20 条"],
+    [0, "平台默认"], [1, "仅最近 1 条"], [5, "5 条"], [12, "12 条"], [20, "20 条"],
     [50, "50 条"], [100, "100 条"], [200, "200 条"], [500, "500 条"], [1000, "1000 条"],
   ]);
   const syncEditMonitorDownload = () => {

@@ -56,7 +56,7 @@
           </select></div>
           <div class="form-field" id="t-backfill-wrap"><label for="t-backfill">首次历史回填</label><select id="t-backfill">
               <option value="">跟随全局设置</option>
-              <option value="0">不下载历史作品</option><option value="5">最近 5 条</option>
+              <option value="0">不下载历史作品</option><option value="1">最近 1 条</option><option value="5">最近 5 条</option>
               <option value="20">最近 20 条</option><option value="-1">尽可能全量</option>
           </select></div>
           <div class="form-field"><label for="t-download">自动下载范围</label><select id="t-download" onchange="applyMonitorDownloadLinkage()">
@@ -93,7 +93,7 @@
                 <option value="50">50 次下滑</option><option value="100">100 次下滑</option>
               </select></div>
               <div class="form-field"><label for="t-max-items">每轮作品上限</label><select id="t-max-items">
-                <option value="0">平台默认</option><option value="5">5 条</option>
+                <option value="0">平台默认</option><option value="1">仅最近 1 条</option><option value="5">5 条</option>
                 <option value="12">12 条</option><option value="20">20 条</option>
                 <option value="50">50 条</option><option value="100">100 条</option>
                 <option value="200">200 条</option><option value="500">500 条</option>

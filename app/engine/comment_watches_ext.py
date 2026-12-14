@@ -122,7 +122,7 @@ class CommentWatchPlatformsMixin:
             briefs_raw, author, error = await fetch_xhs_notes(
                 self.browser, identity, user_id, set(),
                 xsec_token=xsec_token, xsec_source="pc_feed",
-                max_scrolls=4,
+                max_scrolls=1 if settings["recent_works"] <= 5 else 4,
                 block_media=self.cfg.engine.block_media_resources)
             if error:
                 log.info("评论监控(小红书创作者)%s: %s", user_id, error)
@@ -146,6 +146,8 @@ class CommentWatchPlatformsMixin:
                 log.info("评论监控(小红书创作者)%s: %s", user_id, e)
                 briefs_raw, author = [], None
         briefs = [b for b in (parse_note_brief(r) for r in briefs_raw) if b]
+        # 置顶笔记可能排在列表最前，先按发布时间倒序再截取，避免 recent_works=1 误选旧置顶帖
+        briefs.sort(key=lambda b: int(b.get("create_time") or 0), reverse=True)
         cutoff = int(time.time()) - settings["recent_days"] * 86400
         briefs = [b for b in briefs
                   if not b.get("create_time") or b["create_time"] >= cutoff]
@@ -313,12 +315,13 @@ class CommentWatchPlatformsMixin:
             briefs_raw, author, error = await fetch_rednote_notes(
                 self.browser, identity, user_id, set(),
                 xsec_token=xsec_token, xsec_source="pc_feed",
-                max_scrolls=4,
+                max_scrolls=1 if settings["recent_works"] <= 5 else 4,
                 block_media=self.cfg.engine.block_media_resources)
             if error:
                 log.info("评论监控(海外小红书创作者)%s: %s", user_id, error)
                 self._raise_severe_xhs_read_error(error)
         briefs = [b for b in (parse_rednote_brief(r) for r in briefs_raw) if b]
+        briefs.sort(key=lambda b: int(b.get("create_time") or 0), reverse=True)
         cutoff = int(time.time()) - settings["recent_days"] * 86400
         briefs = [b for b in briefs if not b.get("create_time") or b["create_time"] >= cutoff]
         briefs = briefs[:settings["recent_works"]]
