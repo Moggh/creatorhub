@@ -25,6 +25,7 @@ async function addMonitor() {
           account_id: selectedAccIds[0] ?? null,
           account_ids: selectedAccIds,
           interval_seconds: monitorIntervalSeconds("t-interval"),
+          schedule_mode: $("t-schedule")?.value || "always",
           initial_backfill_count: !["xhs", "rednote"].includes(PLATFORM)
             ? ($("t-backfill").value === "" ? null : +$("t-backfill").value) : 0,
           download_dir: downloadMode === "none" ? "" : $("t-dir").value.trim(),
@@ -194,6 +195,7 @@ async function editMonitor(id) {
         group_name: getMetaValue("em-group").trim(),
         tags: parseTags(getMetaValue("em-tags")),
         interval_seconds: monitorIntervalSeconds("em-interval"),
+        schedule_mode: $("em-schedule")?.value || "always",
         account_id: item.platform === "shipinhao"
           ? null
           : (selectedIds[0] ?? null),
@@ -238,6 +240,9 @@ async function editMonitor(id) {
             ? ""
             : `<div><label class="field" for="em-account">抓取账号</label><select id="em-account">${accountOptions}</select></div>`}
         </div>
+        <div><label class="field" for="em-schedule">监控时段</label>
+          <select id="em-schedule"><option value="always">全天监控（默认）</option><option value="workday_0830_1500">仅工作日 08:30–15:00（周一至周五）</option></select>
+          <div class="field-help">按北京时间限制自动巡检时段；手动点击「立即抓取」不受限制。</div></div>
         ${item.platform === "shipinhao" ? "" : `<div id="em-acc-pool-wrap" class="acc-pool-wrap" hidden>
           <div class="acc-pool-head">
             <label class="field" style="margin:0">多账号轮询池 <span class="field-scope">勾选 2 个及以上自动轮换抓取</span></label>
@@ -283,6 +288,7 @@ async function editMonitor(id) {
     enhanceMetaControl($("em-group"), "group"); enhanceMetaControl($("em-tags"), "tags");
     setMetaValue("em-group", item.group_name || ""); setMetaValue("em-tags", itemTags(item).join(","));
     setupMonitorInterval("em-interval", item.interval_seconds || 300);
+    if ($("em-schedule")) $("em-schedule").value = item.schedule_mode || "always";
     if ($("em-account")) $("em-account").value = item.account_id ? String(item.account_id) : "";
     if (item.platform !== "shipinhao") {
       renderAccountPoolPicker("em-acc-pool", "em-acc-pool-wrap", "em-account", accounts, accountPoolIds(item), { preferCrawler: true });
@@ -303,7 +309,7 @@ async function editMonitor(id) {
     $("em-record-media")?.addEventListener("change", syncEditMonitorDownload);
     $("em-dl-keywords")?.addEventListener("input", syncEditMonitorDownload);
     $("em-exclude-keywords")?.addEventListener("input", syncEditMonitorDownload);
-    ["em-interval", "em-account", "em-backfill", "em-quality", "em-download",
+    ["em-interval", "em-schedule", "em-account", "em-backfill", "em-quality", "em-download",
       "em-max-scrolls", "em-max-items", "em-record-media"]
       .forEach(key => { const el = $(key); if (el) enhanceSelect(el); });
     syncEditMonitorDownload();
@@ -426,7 +432,7 @@ function monRow(t) {
     <td><div class="user-cell">${t.avatar ? `<img class="avatar" src="${esc(safeMediaUrl(t.avatar))}" alt="" referrerpolicy="no-referrer">` : `<span class="wb-avatar-fallback" style="width:30px;height:30px;flex:0 0 30px;font-size:13px;border-radius:50%" aria-hidden="true">${esc((plainLabel || "监").replace(/^#/, "").slice(0, 1))}</span>`}<div><span title="${esc(plainLabel)}">${label}</span>${t.alias ? `<div class="alias-line" title="${esc(t.alias)}">${esc(t.alias)}</div>` : ""}${accTag}</div></div></td>
     <td>${metaChips(t)}</td>
     <td class="num"><button type="button" class="ghost sm monitor-record-link" data-monitor-records="${t.id}" onclick="showMonitorRecords(${t.id})">查看记录 <span>${t.content_count || 0}</span></button></td>
-    <td class="num">${monitorIntervalText(t.interval_seconds)}</td>
+    <td class="num">${monitorIntervalText(t.interval_seconds)}${t.schedule_mode === "workday_0830_1500" ? `<div style="margin-top:3px"><span class="meta-chip" title="仅北京时间周一至周五 08:30–15:00 自动监控">工作日 08:30-15:00</span></div>` : ""}</td>
     <td class="wrap" style="max-width:240px">
       <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="pill q bare">${downloadLabel}</span>${showQualityPill ? `<span class="pill q bare">${QMAP[t.video_quality] || "默认画质"}</span>` : ""}${monitorStrategySummary(t)}</div>
       ${t.download_dir ? `<div class="mut" title="${esc(t.download_dir)}" style="font-size:11px;margin-top:3px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">目录：${esc(t.download_dir)}</div>` : ""}</td>

@@ -487,6 +487,7 @@ async function addWatch() {
           account_id: selectedAccIds[0] ?? null,
           account_ids: selectedAccIds,
           interval_seconds: monitorIntervalSeconds("w-interval"),
+          schedule_mode: $("w-schedule")?.value || "always",
           recent_works: kind === "video" ? 0 : +$("w-recent").value,
           recent_days: kind === "video" ? 0 : +$("w-days").value,
           max_scrolls: +$("w-depth").value,
@@ -594,6 +595,7 @@ function watchRow(w) {
     <td>${kindLabel} · <span class="mut">${srcLabel}</span>${w.author_only_notify ? ` <span class="meta-chip" title="仅当被监控博主本人发表新评论或回复时推送通知">仅推博主</span>` : ""}</td>
     <td class="num"><button type="button" class="ghost sm monitor-record-link" data-comment-records="${w.id}" onclick="showWatchRecords('comment',${w.id})">查看记录 <span>${fmtNum(w.comment_count || 0)}</span></button></td>
     <td class="num">${monitorIntervalText(w.interval_seconds)}
+      ${w.schedule_mode === "workday_0830_1500" ? `<div style="margin-top:3px"><span class="meta-chip" title="仅北京时间周一至周五 08:30–15:00 自动监控">工作日 08:30-15:00</span></div>` : ""}
       ${w.kind === "user" && (w.recent_works || w.recent_days) ? `<div class="mut" style="font-size:11px">${w.recent_works ? `近 ${w.recent_works} 个` : "全局作品数"} · ${w.recent_days ? `${w.recent_days} 天` : "全局天数"}</div>` : ""}</td>
     <td class="mut">${w.last_scan_at ? new Date(w.last_scan_at + "Z").toLocaleString() : "—"}${w.last_error ? ` <span class="warn-ic" title="${esc(w.last_error)}">${ic("i-info")}</span>` : ""}${autoRunHint(w.next_auto_run_at)}</td>
     <td><span class="pill ${w.enabled ? "active" : "paused"}">${w.enabled ? "监控中" : "已暂停"}</span></td>
@@ -674,6 +676,7 @@ async function editWatchMeta(id) {
         group_name: getMetaValue("ew-group").trim(),
         tags: parseTags(getMetaValue("ew-tags")),
         interval_seconds: monitorIntervalSeconds("ew-interval"),
+        schedule_mode: $("ew-schedule")?.value || "always",
         account_id: item.platform === "shipinhao"
           ? null
           : (selectedIds[0] ?? null),
@@ -707,6 +710,9 @@ async function editWatchMeta(id) {
             ? ""
             : `<div><label class="field" for="ew-account">抓取账号</label><select id="ew-account">${buildWatchAccountOptions(initialMode)}</select></div>`}
         </div>
+        <div><label class="field" for="ew-schedule">监控时段</label>
+          <select id="ew-schedule"><option value="always">全天监控（默认）</option><option value="workday_0830_1500">仅工作日 08:30–15:00（周一至周五）</option></select>
+          <div class="field-help">按北京时间限制自动巡检时段；手动点击「立即抓取」不受限制。</div></div>
         ${item.platform === "shipinhao" ? "" : `<div id="ew-acc-pool-wrap" class="acc-pool-wrap" hidden>
           <div class="acc-pool-head">
             <label class="field" style="margin:0">多账号轮询池 <span class="field-scope">勾选 2 个及以上自动轮换抓取</span></label>
@@ -732,6 +738,7 @@ async function editWatchMeta(id) {
     enhanceMetaControl($("ew-group"), "group"); enhanceMetaControl($("ew-tags"), "tags");
     setMetaValue("ew-group", item.group_name || ""); setMetaValue("ew-tags", itemTags(item).join(","));
     setupMonitorInterval("ew-interval", item.interval_seconds || 600);
+    if ($("ew-schedule")) $("ew-schedule").value = item.schedule_mode || "always";
     if ($("ew-account")) $("ew-account").value = item.account_id ? String(item.account_id) : "";
     if (item.platform !== "shipinhao") {
       renderAccountPoolPicker(
@@ -766,7 +773,7 @@ async function editWatchMeta(id) {
     if ($("ew-days")) $("ew-days").value = String(item.recent_days || 0);
     if ($("ew-depth")) $("ew-depth").value = String(item.max_scrolls || 0);
     if ($("ew-author-only")) $("ew-author-only").value = item.author_only_notify ? "1" : "0";
-    ["ew-interval", "ew-account", "ew-mode", "ew-recent", "ew-days", "ew-depth", "ew-author-only"]
+    ["ew-interval", "ew-schedule", "ew-account", "ew-mode", "ew-recent", "ew-days", "ew-depth", "ew-author-only"]
       .forEach(key => { const el = $(key); if (el) enhanceSelect(el); });
     _uiOpen("编辑评论监控", "监控对象保持不变。更换作品或创作者，请新建评论监控。", {
       okText: "保存修改", wide: true, icon: "i-msg",

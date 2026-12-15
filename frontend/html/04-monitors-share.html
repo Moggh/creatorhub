@@ -49,6 +49,10 @@
               <option value="1800">每 30 分钟</option><option value="3600">每小时</option>
               <option value="custom">自定义…</option>
           </select><p id="t-interval-help" class="field-help">支持秒、分钟和自定义间隔；实际执行仍受任务耗时、错峰和账号限制影响。</p></div>
+          <div class="form-field" id="t-schedule-wrap"><label for="t-schedule">监控时段</label><select id="t-schedule">
+              <option value="always">全天监控（默认）</option>
+              <option value="workday_0830_1500">仅工作日 08:30–15:00</option>
+          </select></div>
           <div class="form-field" id="t-quality-wrap"><label for="t-quality">视频画质</label><select id="t-quality">
               <option value="">跟随全局设置</option><option value="highest">原画 / 最高</option>
               <option value="1080">1080P</option><option value="720">720P</option>

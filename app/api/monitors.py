@@ -11,7 +11,7 @@ from sqlmodel import select
 
 from app import runtime as app_runtime
 from app.db import get_session
-from app.engine.cadence import row_deadline
+from app.engine.cadence import SCHEDULE_MODES, row_deadline
 from app.engine.monitor_helpers import dump_account_ids, parse_account_ids
 from app.models import ContentRecord, DouyinAccount, MonitorTarget
 from app.progress_hub import progress_hub
@@ -41,6 +41,7 @@ class TargetIn(BaseModel):
     account_id: int | None = None
     account_ids: list[int] | None = None
     interval_seconds: int = 300
+    schedule_mode: str = "always"
     initial_backfill_count: int | None = None
     download_dir: str = ""
     video_quality: str = ""
@@ -63,6 +64,7 @@ class TargetIn(BaseModel):
 class TargetUpdate(BaseModel):
     download_dir: str | None = None
     interval_seconds: int | None = None
+    schedule_mode: str | None = None
     initial_backfill_count: int | None = None
     video_quality: str | None = None
     download_enabled: bool | None = None
@@ -287,6 +289,9 @@ async def add_monitor(body: TargetIn, request: Request = None):
     dl = body.download_dir.strip()
     if not 1 <= body.interval_seconds <= 86400:
         raise HTTPException(400, "监控间隔须为 1~86400 秒")
+    schedule_mode = str(body.schedule_mode or "always").strip().lower()
+    if schedule_mode not in SCHEDULE_MODES:
+        raise HTTPException(400, "监控时段配置无效")
     if body.media_filter not in ("all", "video", "images"):
         raise HTTPException(400, "媒体筛选须为 all、video 或 images")
     _validate_monitor_strategy(
@@ -326,7 +331,9 @@ async def add_monitor(body: TargetIn, request: Request = None):
                               tags=metadata_service._dump_meta_tags(metadata_service._meta_tags(body.tags)),
                               account_id=primary_account_id,
                               account_ids=dump_account_ids(eff_account_ids),
-                              interval_seconds=body.interval_seconds, download_dir=dl,
+                              interval_seconds=body.interval_seconds,
+                              schedule_mode=schedule_mode,
+                              download_dir=dl,
                               initial_backfill_count=backfill_count, video_quality=q,
                               download_enabled=body.download_enabled,
                               media_filter=body.media_filter,
@@ -369,6 +376,11 @@ async def update_monitor(tid: int, body: TargetUpdate):
             if not 1 <= body.interval_seconds <= 86400:
                 raise HTTPException(400, "监控间隔须为 1~86400 秒")
             t.interval_seconds = body.interval_seconds
+        if body.schedule_mode is not None:
+            sm = str(body.schedule_mode or "always").strip().lower()
+            if sm not in SCHEDULE_MODES:
+                raise HTTPException(400, "监控时段配置无效")
+            t.schedule_mode = sm
         if body.initial_backfill_count is not None:
             if body.initial_backfill_count < -1 or body.initial_backfill_count > 1000:
                 raise HTTPException(400, "首次回填数须为 -1 或 0~1000")
@@ -691,6 +703,7 @@ def _target_dict(t: MonitorTarget) -> dict:
         "alias": t.alias, "group_name": t.group_name,
         "tags": metadata_service._load_meta_tags(t.tags),
         "enabled": t.enabled, "interval_seconds": t.interval_seconds,
+        "schedule_mode": getattr(t, "schedule_mode", "always") or "always",
         "initial_backfill_count": t.initial_backfill_count,
         "download_dir": t.download_dir, "video_quality": t.video_quality,
         "download_enabled": t.download_enabled, "media_filter": t.media_filter,

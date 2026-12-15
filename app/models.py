@@ -194,6 +194,7 @@ class MonitorTarget(SQLModel, table=True):
     tags: str = ""                # JSON 字符串数组,用于多维筛选
     enabled: bool = True
     interval_seconds: int = 300
+    schedule_mode: str = "always"           # always | workday_0830_1500(仅工作日 08:30-15:00)
     initial_backfill_count: int = 0            # 首扫历史回填数;0=仅订阅后,-1=尽可能全量
     download_dir: str = ""                  # 自定义下载目录(空=用全局默认)
     video_quality: str = ""                 # 画质偏好(空=用全局默认)
@@ -372,6 +373,7 @@ class CommentWatch(SQLModel, table=True):
     account_ids: str = "[]"                # JSON 数组:多账号轮询池(为空时回退 [account_id])
     account_rr_index: int = 0              # 多账号轮询游标
     interval_seconds: int = 600
+    schedule_mode: str = "always"           # always | workday_0830_1500(仅工作日 08:30-15:00)
     recent_works: int = 0          # 账号型监控检查最近 N 个作品；0=全局默认
     recent_days: int = 0           # 账号型监控只检查最近 N 天；0=全局默认
     max_scrolls: int = 0           # 单个评论区抓取深度；0=全局默认

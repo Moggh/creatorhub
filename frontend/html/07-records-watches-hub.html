@@ -154,6 +154,10 @@
               <option value="300">每 5 分钟</option><option value="600" selected>每 10 分钟</option><option value="1800">每 30 分钟</option><option value="3600">每小时</option>
               <option value="custom">自定义…</option>
           </select><p id="w-interval-help" class="field-help">支持秒、分钟和自定义间隔；实际执行仍受任务耗时、错峰和账号限制影响。</p></div>
+          <div class="form-field" id="w-schedule-wrap"><label for="w-schedule">监控时段</label><select id="w-schedule">
+              <option value="always">全天监控（默认）</option>
+              <option value="workday_0830_1500">仅工作日 08:30–15:00</option>
+          </select></div>
         </div>
         <div id="w-acc-pool-wrap" class="acc-pool-wrap" hidden>
           <div class="acc-pool-head">

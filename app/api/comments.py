@@ -10,7 +10,7 @@ from sqlmodel import select
 
 from app import runtime as app_runtime
 from app.db import get_session
-from app.engine.cadence import row_deadline
+from app.engine.cadence import SCHEDULE_MODES, row_deadline
 from app.engine.monitor_helpers import dump_account_ids, parse_account_ids
 from app.models import CommentRecord, CommentWatch, DouyinAccount
 from app.platforms.bilibili import looks_like_bili_work, resolve_bili_mid, resolve_bili_work
@@ -41,6 +41,7 @@ class WatchIn(BaseModel):
     account_id: int | None = None
     account_ids: list[int] | None = None
     interval_seconds: int = 600
+    schedule_mode: str = "always"
     recent_works: int = 0
     recent_days: int = 0
     max_scrolls: int = 0
@@ -53,6 +54,7 @@ class WatchIn(BaseModel):
 class WatchUpdate(BaseModel):
     enabled: bool | None = None
     interval_seconds: int | None = None
+    schedule_mode: str | None = None
     mode: str | None = None
     account_id: int | None = None
     account_ids: list[int] | None = None
@@ -75,6 +77,7 @@ def _watch_dict(w: CommentWatch) -> dict:
         "account_id": w.account_id,
         "account_ids": parse_account_ids(getattr(w, "account_ids", "[]"), w.account_id),
         "interval_seconds": w.interval_seconds,
+        "schedule_mode": getattr(w, "schedule_mode", "always") or "always",
         "recent_works": w.recent_works, "recent_days": w.recent_days,
         "max_scrolls": w.max_scrolls,
         "author_only_notify": bool(getattr(w, "author_only_notify", False)),
@@ -179,6 +182,9 @@ async def add_watch(body: WatchIn):
 
     if not 1 <= body.interval_seconds <= 86400:
         raise HTTPException(400, "监控间隔须为 1~86400 秒")
+    schedule_mode = str(body.schedule_mode or "always").strip().lower()
+    if schedule_mode not in SCHEDULE_MODES:
+        raise HTTPException(400, "监控时段配置无效")
     if not 0 <= body.recent_works <= 50:
         raise HTTPException(400, "近期作品数须为 0~50，0 表示跟随全局设置")
     if not 0 <= body.recent_days <= 365:
@@ -544,7 +550,9 @@ async def add_watch(body: WatchIn):
         w = CommentWatch(platform=platform, kind=kind, aweme_id=aweme_id, sec_uid=sec_uid,
                           xsec_token=xsec_token, mode=mode, account_id=primary_account_id,
                           account_ids=dump_account_ids(eff_account_ids),
-                          interval_seconds=body.interval_seconds, title=title, avatar=avatar,
+                          interval_seconds=body.interval_seconds,
+                          schedule_mode=schedule_mode,
+                          title=title, avatar=avatar,
                           recent_works=body.recent_works,
                           recent_days=body.recent_days,
                           max_scrolls=body.max_scrolls,
@@ -568,6 +576,11 @@ async def update_watch(wid: int, body: WatchUpdate):
             w.enabled = body.enabled
         if body.interval_seconds is not None:
             w.interval_seconds = body.interval_seconds
+        if body.schedule_mode is not None:
+            sm = str(body.schedule_mode or "always").strip().lower()
+            if sm not in SCHEDULE_MODES:
+                raise HTTPException(400, "监控时段配置无效")
+            w.schedule_mode = sm
         if body.recent_works is not None:
             if not 0 <= body.recent_works <= 50:
                 raise HTTPException(400, "近期作品数须为 0~50")
